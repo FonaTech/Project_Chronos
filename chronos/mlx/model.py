@@ -112,11 +112,15 @@ class ChronosMLXBlock(nn.Module):
         kv_override=None,
         return_shared_kv: bool = False,
         top_k: int | None = None,
+        segments=None,
     ):
         new_cache, shared = cache, None
         if not latent_only:
+            extra = {}
+            if self.training and return_shared_kv and isinstance(self.self_attn, MLAAttentionMLX):
+                extra["share_projected"] = not self._cfg.activation_checkpointing
             out = self.self_attn(self.input_norm(x), mask=mask, cache=cache,
-                                 kv_override=kv_override, return_shared_kv=return_shared_kv)
+                                 kv_override=kv_override, return_shared_kv=return_shared_kv, segments=segments, **extra)
             if return_shared_kv:
                 h, new_cache, shared = out
             else:
@@ -197,21 +201,21 @@ class ChronosMLXModel(nn.Module):
         final hidden [B,S,H] and the head [V,H] are upcast (H/V the size of
         the logits) instead of rounding logits to the compute dtype and
         casting the large [B,S,V] tensor afterwards."""
-        self._set_segments(segments)
+        if segments is not None:
+            segments = mx.stop_gradient(mx.array(segments).astype(mx.int32))
         moes = [layer.mlp for layer in self.layers if isinstance(layer.mlp, ChronosMLXMOE)]
         for moe in moes:
             moe.reset_iteration_routing()
             moe.open_pack_scope()
         try:
             return self._forward(input_ids, cache, available_expert_masks, logits_dtype, recurrent_depth,
-                                 modality_inputs, modality_mask, return_hidden)
+                                 modality_inputs, modality_mask, return_hidden, segments)
         finally:
             for moe in moes:
                 moe.close_pack_scope()
-            self._set_segments(None)
 
     def _forward(self, input_ids, cache, available_expert_masks, logits_dtype, depth_override=None,
-                 modality_inputs=None, modality_mask=None, return_hidden=False):
+                 modality_inputs=None, modality_mask=None, return_hidden=False, segments=None):
         B, S = input_ids.shape
         x = self.dropout(self.embed_tokens(input_ids))   # [B, S, H]
         object.__setattr__(self, "last_modality_states", {})
@@ -242,8 +246,9 @@ class ChronosMLXModel(nn.Module):
             c = cache[i if slot is None else slot] if "kv_override" not in kw else None
             if (recompute and c is None and getattr(cfg, "recompute_scope", "block") == "block"
                 and _recompute_block(cfg, i, self.layers[i])):
-                return call_block(self.layers[i], hidden, mask=mask, cache=None, available_expert_mask=avail, **kw)
-            return self.layers[i](hidden, mask=mask, cache=c, available_expert_mask=avail, **kw)
+                return call_block(self.layers[i], hidden, mask=mask, cache=None, available_expert_mask=avail,
+                                  segments=segments, **kw)
+            return self.layers[i](hidden, mask=mask, cache=c, available_expert_mask=avail, segments=segments, **kw)
 
         if cfg.recurrent_enabled and cfg.recurrent_depth > 1:
             controller = self.recurrent_controller
@@ -386,12 +391,6 @@ class ChronosMLXModel(nn.Module):
         else:
             logits = self.embed_tokens.as_linear(x) if self.lm_head is None else self.lm_head(x)
         return logits, lookahead_probs, new_caches
-
-    def _set_segments(self, segments) -> None:
-        """Give every attention layer this forward's document ids (or clear them)."""
-        seg = None if segments is None else mx.stop_gradient(mx.array(segments).astype(mx.int32))
-        for layer in self.layers:
-            object.__setattr__(layer.self_attn, "_segments", seg)
 
     def head_weight(self) -> mx.array:
         """The LM head matrix ``[V, H]`` (the embedding when tied)."""

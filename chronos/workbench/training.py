@@ -1645,13 +1645,15 @@ class TrainSession:
                         with autocast_context(device, cfg.get("dtype", "auto"), model=model):
                             eval_masks = paged_training.masks_for_forward(device, allow_evict=False)
                             vout = model(
-                                vx, labels=vy,
+                                vx, labels=vy, loss_only=True,
                                 modality_inputs=vmedia, modality_mask=vmedia_mask,
                                 available_expert_masks=eval_masks,
                             )
-                        tot += float(vout.loss.item()); n += 1
+                        count = int(vy[:, 1:].ne(-100).sum().item())
+                        tot += float(vout.loss.item()) * count
+                        n += count
                 model.train()
-                return tot / max(n, 1)
+                return tot / n if n else float("nan")
 
             if mode in {"sft", "dpo", "orpo", "grpo", "distill"}:
                 with _trainer_logger_sink(self._put):
@@ -1873,7 +1875,7 @@ class TrainSession:
                     with train_autocast:
                         paged_masks = paged_training.masks_for_forward(device)
                         result = model(
-                            input_ids, labels=labels,
+                            input_ids, labels=labels, loss_only=True,
                             modality_inputs=media, modality_mask=media_mask,
                             available_expert_masks=paged_masks,
                         )

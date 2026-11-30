@@ -114,7 +114,7 @@ class ChronosSFTTrainer:
         with self.autocast_ctx:
             paged_masks = self.paged_training.masks_for_forward(self.device)
             result = self.model(
-                input_ids, labels=labels,
+                input_ids, labels=labels, loss_only=True,
                 modality_inputs=modality_inputs, modality_mask=modality_mask,
                 available_expert_masks=paged_masks,
             )

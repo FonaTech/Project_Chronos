@@ -127,7 +127,7 @@ class ChronosConfig(ChronosBaseConfig):
         # loss in row chunks from the final hidden state, never building the
         # [B, S, V] logits (0 = full logits, the historical path).
         self.ce_chunk_size: int = int(kwargs.pop("ce_chunk_size", 0) or 0)
-        # attention_block_size > 0 runs MLX attention over long multi-row
+        # attention_block_size > 0 runs expanded attention over long multi-row
         # queries in blocks that read only their visible keys (no [S, T] mask;
         # SWA costs O(S * window)).  Exact; 0 = one fused call (historical).
         self.attention_block_size: int = int(kwargs.pop("attention_block_size", 0) or 0)
@@ -145,7 +145,7 @@ class ChronosConfig(ChronosBaseConfig):
             raise ValueError(f"unknown recompute_policy {self.recompute_policy!r}")
         # What activation_checkpointing recomputes: "block" (a whole block) or "mlp" (only the
         # MoE/FFN of each block: most saved activations, none of the quadratic attention).
-        # MLX only; recompute_policy applies to scope=block.
+        # recompute_policy applies to scope=block.
         self.recompute_scope: str = str(kwargs.pop("recompute_scope", "block") or "block").lower()
         if self.recompute_scope not in ("block", "mlp"):
             raise ValueError(f"unknown recompute_scope {self.recompute_scope!r}")

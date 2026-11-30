@@ -1,0 +1,16 @@
+[
+  {
+    "block": 0,
+    "loss_plain": 5.723333358764648,
+    "loss_recomputed": 5.723333358764648,
+    "max_parameter_relative_error": 2.2971785068511963,
+    "param": "layers.0.self_attn.q_rope_norm.weight"
+  },
+  {
+    "block": 8,
+    "loss_plain": 5.723333835601807,
+    "loss_recomputed": 5.723333835601807,
+    "max_parameter_relative_error": 2.297178268432617,
+    "param": "layers.0.self_attn.q_rope_norm.weight"
+  }
+]

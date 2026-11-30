@@ -134,6 +134,8 @@ def _segment_mask(allowed, segments, S: int, T: int):
     """AND a document mask (``segments`` ``[B, T]`` ids, queries = last S) into ``allowed``."""
     if segments is None:
         return allowed
+    if segments.shape[-1] < T:
+        raise ValueError("document ids must cover all cached keys and new queries")
     seg = segments[:, -T:]
     same = seg[:, None, -S:, None] == seg[:, None, None, :]
     return same if allowed is None else (allowed & same)
@@ -261,6 +263,8 @@ class MLAAttentionMLX(_RopeCacheMixin, nn.Module):
         cache=None,       # (c_kv,) or (c_kv, k_rope); arrays or QuantizedKVMLX
         kv_override=None,
         return_shared_kv: bool = False,
+        segments=None,
+        share_projected=False,
     ):
         """``kv_override``/``return_shared_kv``: v3 shared_first contract
         (see the PyTorch MLAAttention docstring).  The shared view is always
@@ -303,31 +307,38 @@ class MLAAttentionMLX(_RopeCacheMixin, nn.Module):
         past_len = T_full - S
         q_rope = _apply_rope(q_rope, self._cos[past_len:past_len + S], self._sin[past_len:past_len + S])
         scale = 1.0 / math.sqrt(self.head_dim)
-        allowed = _merge_mask(_causal_allowed(S, T_full), mask, S, T_full)
-        allowed = _segment_mask(allowed, getattr(self, "_segments", None), S, T_full)
-        if self._use_absorbed(S, T_full):
+        shared_kv = (c_kv_full, k_rope)
+        absorbed = self._use_absorbed(S, T_full)
+        blk = use_blockwise(self._block_cfg, S, T_full, self.training) if mask is None and not absorbed else 0
+        if not blk:
+            allowed = _merge_mask(_causal_allowed(S, T_full), mask, S, T_full)
+            allowed = _segment_mask(allowed, segments, S, T_full)
+        if absorbed:
             out = self._absorbed(q_nope, q_rope, c_kv_full, k_rope, scale, allowed)
         else:
-            blk = use_blockwise(self._block_cfg, S, T_full, self.training) if mask is None else 0
-            seg = getattr(self, "_segments", None)
             q = mx.concatenate([q_nope, q_rope], axis=-1).transpose(0, 2, 1, 3)   # [B, nH, S, d]
             if blk and self.training and getattr(self._block_cfg, "mla_upproj_recompute", False):
                 # Keep c_kv only: K and V are rebuilt per block (forward and backward).
                 out = blockwise_mla_attention(q, c_kv_full, k_rope, self.k_nope_proj.weight, self.v_proj.weight,
-                  scale=scale, block=blk, segments=seg, past=T_full - S)
+                  scale=scale, block=blk, segments=segments, past=T_full - S)
             else:
-                k_nope = self.k_nope_proj(c_kv_full).reshape(B, T_full, self.n_kv_heads, self.nope_dim)
-                v = self.v_proj(c_kv_full).reshape(B, T_full, self.n_kv_heads, self.head_dim)
-                k = mx.concatenate([k_nope, k_rope], axis=-1).transpose(0, 2, 1, 3)   # [B, nKV, T, d]
+                if kv_override is not None and len(kv_override) == 4:
+                    k, v = kv_override[2:]
+                else:
+                    k_nope = self.k_nope_proj(c_kv_full).reshape(B, T_full, self.n_kv_heads, self.nope_dim)
+                    k = mx.concatenate([k_nope, k_rope], axis=-1).transpose(0, 2, 1, 3)
+                    v = self.v_proj(c_kv_full).reshape(B, T_full, self.n_kv_heads, self.head_dim)
+                if return_shared_kv and share_projected:
+                    shared_kv = (c_kv_full, k_rope, k, v)
                 if blk:
                     out = blockwise_attention(q, k, v.transpose(0, 2, 1, 3), scale=scale, window=None, block=blk,
-                         segments=seg, past=T_full - S)
+                         segments=segments, past=T_full - S)
                 else:
                     out = self._attend(q, k, v.transpose(0, 2, 1, 3), scale, allowed)
             out = out.transpose(0, 2, 1, 3)
         out = self.resid_dropout(self.o_proj(out.reshape(B, S, -1)))
         if return_shared_kv:
-            return out, new_cache, (c_kv_full, k_rope)
+            return out, new_cache, shared_kv
         return out, new_cache
 
     def _absorbed(self, q_nope, q_rope, c_kv, k_rope, scale, allowed):
@@ -390,6 +401,7 @@ class SlidingWindowAttentionMLX(_RopeCacheMixin, nn.Module):
         cache=None,  # (k [B, T_past, nKV, d], v [B, T_past, nKV, d], absolute_position)
         kv_override=None,
         return_shared_kv: bool = False,
+        segments=None,
     ):
         B, S, H = x.shape
 
@@ -420,20 +432,15 @@ class SlidingWindowAttentionMLX(_RopeCacheMixin, nn.Module):
 
         # All queries need their OWN causal window. Truncating keys before
         # attention leaks future tokens into early queries during long prefill.
-        q_positions = mx.arange(S)[:, None] + cached_len
-        k_positions = mx.arange(T_full)[None, :]
-        allowed = k_positions <= q_positions
-        if self.window_size is not None:              # None: dense (use_hybrid_attention=False)
-            allowed = allowed & (k_positions > q_positions - self.window_size)
-        allowed = _segment_mask(allowed, getattr(self, "_segments", None), S, T_full)
-
         scale = 1.0 / math.sqrt(self.head_dim)
         blk = use_blockwise(self._block_cfg, S, T_full, self.training) if mask is None else 0
         if blk:
             out = blockwise_attention(q.transpose(0, 2, 1, 3), k.transpose(0, 2, 1, 3), v.transpose(0, 2, 1, 3),
                                      scale=scale, window=self.window_size, block=blk,
-                                     segments=getattr(self, "_segments", None), past=cached_len)
+                                     segments=segments, past=cached_len)
         else:
+            allowed = _causal_allowed(S, T_full, self.window_size, past=cached_len)
+            allowed = _segment_mask(allowed, segments, S, T_full)
             out = self._attend(q.transpose(0, 2, 1, 3), k.transpose(0, 2, 1, 3), v.transpose(0, 2, 1, 3),
                                scale, _merge_mask(allowed, mask, S, T_full))
         out = out.transpose(0, 2, 1, 3).reshape(B, S, -1)

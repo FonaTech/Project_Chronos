@@ -6,7 +6,7 @@ from transformers import PreTrainedModel, GenerationMixin
 
 from .kernel import FeedForward, rope_tables
 from .config import ChronosConfig
-from .precision_ops import RMSNorm, lm_head_logits
+from .precision_ops import DocumentMask, RMSNorm, chunked_lm_loss, lm_head_logits
 from .lookahead_router import LookaheadRouter
 from .moe_chronos import ChronosMOEFeedForward
 from .hybrid_attention import MLAAttention, make_attention
@@ -54,6 +54,7 @@ class ChronosBlock(nn.Module):
 
     def __init__(self, layer_id: int, config: ChronosConfig):
         super().__init__()
+        self.config = config
         self.layer_id = layer_id
         self.self_attn = make_attention(layer_id, config)
         self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
@@ -90,6 +91,8 @@ class ChronosBlock(nn.Module):
             extra = {}
             if kv_override is not None or return_shared_kv:
                 extra = {"kv_override": kv_override, "return_shared_kv": return_shared_kv}
+            if self.training and return_shared_kv and isinstance(self.self_attn, MLAAttention):
+                extra["share_projected"] = not self.self_attn.attention_config.activation_checkpointing
             attn_out = self.self_attn(
                 self.input_layernorm(hidden_states),
                 position_embeddings,
@@ -106,6 +109,10 @@ class ChronosBlock(nn.Module):
         mlp_in = self.post_attention_layernorm(hidden_states)
         if isinstance(self.mlp, ChronosMOEFeedForward):
             hidden_states = hidden_states + self.mlp(mlp_in, available_expert_mask, top_k=top_k)
+        elif (self.training and torch.is_grad_enabled() and self.config.activation_checkpointing
+              and self.config.recompute_scope == "mlp" and not use_cache):
+            from torch.utils.checkpoint import checkpoint
+            hidden_states = hidden_states + checkpoint(self.mlp, mlp_in, use_reentrant=False)
         else:
             hidden_states = hidden_states + self.mlp(mlp_in)
         if return_shared_kv:
@@ -176,7 +183,7 @@ class ChronosModel(nn.Module):
         """Run one physical block with optional selective recomputation."""
         if (
             bool(getattr(self.config, "activation_checkpointing", False))
-            and self.training and not use_cache and not return_shared_kv
+            and self.config.recompute_scope == "block" and self.training and not use_cache and not return_shared_kv
             and self._recompute_block(layer)
         ):
             from torch.utils.checkpoint import checkpoint
@@ -489,7 +496,8 @@ class ChronosModel(nn.Module):
                 attention_mask, available_expert_masks, depth_override=recurrent_depth,
             )
             # Post-prelude state: earliest stable routing observation.
-            lookahead_probs = self.lookahead_router(lookahead_source)
+            lookahead_probs = self.lookahead_router(lookahead_source.detach() if self.config.lookahead_input_detach
+                                                    else lookahead_source)
         else:
             self.last_recurrent_state = None
             past_key_values = past_key_values or [None] * len(self.layers)
@@ -505,7 +513,8 @@ class ChronosModel(nn.Module):
                 )
                 presents.append(present)
                 if i == 0:
-                    lookahead_probs = self.lookahead_router(hidden_states)
+                    lookahead_probs = self.lookahead_router(hidden_states.detach() if self.config.lookahead_input_detach
+                                                            else hidden_states)
 
         hidden_states = self.norm(hidden_states)
         aux_loss = sum(
@@ -576,6 +585,8 @@ class ChronosForCausalLM(PreTrainedModel, GenerationMixin):
         legacy_output=False,
         recurrent_depth=None,
         logits_dtype=None,
+        segments=None,
+        loss_only=False,
         **kwargs,
     ):
         """``logits_dtype``: dtype the logits are born in.  Defaults to FP32
@@ -583,12 +594,21 @@ class ChronosForCausalLM(PreTrainedModel, GenerationMixin):
         take log-softmax of the logits) and to the compute dtype for
         inference, where sampling upcasts only the kept [B, V] rows.
 
+        With labels and ``loss_only=True``, the CE-only path can omit logits
+        and process the readout in ``ce_chunk_size`` rows.
+
         With ``draft_exit_kl_coef > 0`` a training forward with labels also
         runs the model at ``draft_exit_depth`` first and stores
         KL(full.detach() || draft) on ``self.last_draft_exit_kl`` (consumed by
         ``chronos_loss_term``); the full-depth pass runs last so routing and
         recurrent diagnostics describe the full model."""
         self.last_draft_exit_kl = None
+        if segments is None and labels is not None and self.config.document_masking:
+            from chronos.expert_clusters import SEGMENT_BOUNDARY_ID
+            boundaries = input_ids.eq(SEGMENT_BOUNDARY_ID).long()
+            segments = boundaries.cumsum(dim=1) - boundaries
+        if segments is not None:
+            attention_mask = DocumentMask(torch.as_tensor(segments, device=input_ids.device), attention_mask)
         draft_logits = None
         if self._draft_exit_active(labels, past_key_values, use_cache, recurrent_depth):
             draft_hidden = self.model(
@@ -608,13 +628,17 @@ class ChronosForCausalLM(PreTrainedModel, GenerationMixin):
         slice_indices = slice(-logits_to_keep, None) if logits_to_keep > 0 else slice(None)
         if logits_dtype is None and (labels is not None or self.training):
             logits_dtype = torch.float32
-        logits = lm_head_logits(hidden_states[:, slice_indices, :], self.lm_head.weight, logits_dtype)
-
-        loss = None
-        if labels is not None:
-            x = logits[..., :-1, :].contiguous()
-            y = labels[..., 1:].contiguous()
-            loss = F.cross_entropy(x.view(-1, x.size(-1)), y.view(-1), ignore_index=-100)
+        chunk = self.config.ce_chunk_size
+        loss = logits = None
+        if (loss_only and labels is not None and draft_logits is None and not logits_to_keep
+                and 0 < chunk < labels.numel()):
+            loss = chunked_lm_loss(hidden_states[:, :-1], self.lm_head.weight, labels[:, 1:], chunk)
+        else:
+            logits = lm_head_logits(hidden_states[:, slice_indices, :], self.lm_head.weight, logits_dtype)
+            if labels is not None:
+                x = logits[..., :-1, :].reshape(-1, logits.size(-1))
+                y = labels[:, slice_indices][:, 1:].reshape(-1)
+                loss = F.cross_entropy(x.float(), y, ignore_index=-100, reduction="sum") / y.ne(-100).sum().clamp_min(1)
         if draft_logits is not None:
             draft_logits = draft_logits[:, slice_indices, :]
             kl_labels = labels[:, -logits.shape[1]:] if labels.shape[1] != logits.shape[1] else labels

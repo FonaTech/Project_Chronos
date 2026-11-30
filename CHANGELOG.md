@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.3.6] — 2026-11-30 (stable)
+
+Chronos 0.3.6 fixes two ways a training run could lose supervision. Long chat prompts could leave no assistant tokens in the training window. MLX could report the expected forward loss while computing incorrect gradients for packed documents during activation recomputation.
+
+### Training data and validation
+
+- The streaming supervised fine-tuning (SFT) loader identifies assistant tokens before choosing a training window. When the initial window contains no predictable answer token, the loader selects a contiguous span containing the answer and its preceding context. Packed binary SFT applies the same rule when an oversized record starts a row.
+- PyTorch returns zero cross-entropy (CE) for a batch whose labels are all ignored. MLX validation and checkpoint inspection use the configured document mask, label alignment and chunked CE. The training workbench weights validation CE by the number of supervised tokens.
+
+### Long-context kernels and recurrent depth
+
+- Both backends pass document boundaries into attention during recomputation. After cache eviction, the MLX sliding-window path aligns the document IDs of each query with the retained keys.
+- PyTorch pretraining, SFT and the workbench use a loss-only forward when they can. With `ce_chunk_size` enabled, the readout computes CE in FP32 chunks. Callers that request logits retain the full-output path.
+- PyTorch now supports query-blocked attention, per-block expansion of latent keys and values, chunked expert computation and feed-forward-only activation recomputation. The existing controls are `attention_block_size`, `mla_upproj_recompute`, `moe_chunk_tokens` and `recompute_scope="mlp"`.
+- In `shared_first` training, later iterations of a multi-head latent attention (MLA) layer can reuse the first iteration's expanded keys and values. Each iteration computes fresh queries from its current hidden state, and generation continues to use the configured compressed cache.
+- PyTorch and MLX now agree on how routing losses weight recurrent dispatches, padding and partial cluster windows. The router still learns expert assignments from hidden states, and the lazy runtime still loads experts by page. Existing 0.3.5 checkpoints load directly and use the corrected gradient rules when training resumes on packed or padded data.
+
+### Verification on Apple M5 Max
+
+| Measurement | Result |
+| --- | --- |
+| Packed MLX gradient check, recomputation on versus off | The worst per-parameter relative error fell from 2.30 in 0.3.5 to at most 6.4 × 10⁻⁷ across full and blocked attention. |
+| BF16 forward and backward, 49.8M-parameter checkpoint | MLX GPU and PyTorch MPS produced finite, nonzero gradients at 16 × 512, 2 × 4,096 and 1 × 16,384 tokens. |
+| Same checkpoint and input on both GPU backends | After 8,724 English source tokens, the highest-scoring token agreed at all 64 scored target positions. CE was 4.25786 on MLX and 4.26243 on PyTorch. |
+| One recurrent MLA layer, three iterations at 16,384 tokens | The median forward-plus-backward time fell from 130.15 ms to 127.98 ms with projection reuse, a 1.7% reduction over seven timed samples per mode. |
+
+The timing measures a single layer. Evaluating throughput and quality over a full training run requires a separate experiment. The regression suite also compares total loss and individual parameter gradients and checks paged inference against fully resident experts. [Benchmark records and reproduction instructions](https://github.com/FonaTech/Project_Chronos/tree/v0.3.6/reports/long_context_20261130) · [Changes since v0.3.5](https://github.com/FonaTech/Project_Chronos/compare/v0.3.5...v0.3.6)
+
 ## [0.3.5] — 2026-11-27 (stable)
 
 The cluster-locality term gets a new default objective. In the 0.3.4 form it

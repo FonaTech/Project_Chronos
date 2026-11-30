@@ -26,7 +26,6 @@ import pickle
 import time
 
 import mlx.core as mx
-import mlx.nn as nn
 
 
 def load_run_model(run_dir: str, *, device: str = "cpu", state_file: str = "latest.state.pkl"):
@@ -57,24 +56,21 @@ def _phase(spec: dict, state: dict) -> dict:
 def held_out(spec, config, model, phase, n_batches: int = 8) -> dict:
     from chronos.mlx.training.longrun import (PretrainSource, RoutingCounts, SFTSource, recurrent_metrics,
                                               token_mask_for)
-    from chronos.mlx.training.trainer import _collect_router_probs
+    from chronos.mlx.training.trainer import _collect_router_probs, validation_nll
     source = (PretrainSource(spec["shards_dir"], phase["seq_len"], spec["seed"]) if phase["name"] == "pretrain"
-              else SFTSource(spec["shards_dir"], spec["seed"]))
+              else SFTSource(spec["shards_dir"], spec["seed"], pack_len=phase["seq_len"] if phase.get("pack_sft") else 0))
     total, count, extra = 0.0, 0, {}
     routes, top_k = RoutingCounts(), int(config.num_experts_per_tok)
     for i, (ids, labels) in enumerate(source.valid_batches(n_batches, phase["micro_tokens"])):
-        logits, _, _ = model(mx.array(ids, dtype=mx.int32), logits_dtype=mx.float32)
-        lb = mx.array(labels, dtype=mx.int32).reshape(-1)
-        mask = lb != -100
-        ce = nn.losses.cross_entropy(logits.reshape(-1, logits.shape[-1]),
-                                     mx.where(mask, lb, 0), reduction="none")
-        s, n = (ce * mask).sum(), mask.sum()
-        mx.eval(s, n)
-        total, count = total + float(s.item()), count + int(n.item())
+        nll, n = validation_nll(model, ids, labels, aligned=True)
+        total += nll
+        count += n
         routes.add(_collect_router_probs(model), top_k, token_mask_for(labels))   # real tokens, every batch
         if i == 0:
             extra = recurrent_metrics(getattr(model, "last_recurrent_state", None))
-    ce = total / max(count, 1)
+    if not count:
+        raise ValueError("validation batches contain no supervised tokens")
+    ce = total / count
     return {"valid_ce": round(ce, 4), "valid_ppl": round(math.exp(min(ce, 30)), 2), "valid_tokens": count,
             **routes.summary(top_k), **extra}
 

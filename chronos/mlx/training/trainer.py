@@ -287,27 +287,20 @@ def _cluster_locality_loss(router_4d: mx.array, membership: mx.array, window: in
     B, S, V, E = router_4d.shape
     C = int(membership.shape[1])
     w = S if int(window or 0) <= 0 else min(int(window), S)
-    n = S // w
-    if C <= 1 or n <= 0:
+    if C <= 1:
         return mx.zeros(())
-    mass = (router_4d.astype(mx.float32).reshape(-1, E) @ membership).reshape(B, S, V, C)
-    mass = mass[:, : n * w].reshape(B, n, w, V, C)
+    mass = router_4d.astype(mx.float32).mean(axis=2) @ membership
 
     def entropy(p):
         p = mx.maximum(p, 1e-9)
         return -(p * mx.log(p)).sum(axis=-1)
 
-    if token_mask is None:
-        pw = mass.mean(axis=(2, 3)).reshape(B * n, C)
-        if budget > 0:
-            return 1.0 - entropy(pw.mean(axis=0)) / math.log(C) + _cluster_spill(pw, budget).mean()
-        mutual = entropy(pw.mean(axis=0)) - entropy(pw).mean()
-        return 1.0 - mutual / math.log(C)
-    m = token_mask[:, : n * w].astype(mx.float32).reshape(B, n, w)
-    count = m.sum(axis=2)                                               # [B, n] real tokens per window
-    pw = ((mass * m[..., None, None]).sum(axis=2).mean(axis=2)
-          / mx.maximum(count, 1.0)[..., None]).reshape(B * n, C)
-    weight = (count / mx.maximum(count.sum(), 1.0)).reshape(B * n)      # windows ∝ real tokens
+    keep = mx.ones((B, S), mx.float32) if token_mask is None else token_mask.astype(mx.float32)
+    tail = (-S) % w
+    count = mx.pad(keep, [(0, 0), (0, tail)]).reshape(B, -1, w).sum(axis=2).reshape(-1)
+    total = mx.pad(mass * keep[..., None], [(0, 0), (0, tail), (0, 0)]).reshape(B, -1, w, C).sum(axis=2)
+    pw = total.reshape(-1, C) / mx.maximum(count, 1.0)[:, None]
+    weight = count / mx.maximum(count.sum(), 1.0)
     marginal = (pw * weight[:, None]).sum(axis=0)
     if budget > 0:
         return 1.0 - entropy(marginal) / math.log(C) + (_cluster_spill(pw, budget) * weight).sum()
@@ -657,8 +650,10 @@ def draft_exit_logits(model, input_ids, config, media=None):
     """
     if not draft_exit_active(model, config):
         return None
+    forward_kw = dict(media or {})
+    _with_document_segments(config, input_ids, forward_kw)
     logits, _lookahead, _cache = model(input_ids, logits_dtype=mx.float32,
-                                       recurrent_depth=int(config.draft_exit_depth), **(media or {}))
+                                       recurrent_depth=int(config.draft_exit_depth), **forward_kw)
     return logits
 
 
@@ -783,6 +778,12 @@ def _regularized_terms(model, base_loss, lookahead_probs, config, router_ref, me
     return loss
 
 
+def _with_document_segments(config, input_ids, forward_kw):
+    if getattr(config, "document_masking", False) and "segments" not in forward_kw:
+        from chronos.expert_clusters import segment_ids_mx
+        forward_kw["segments"] = segment_ids_mx(input_ids)
+
+
 def lm_ce(model, input_ids, labels, *, aligned: bool = False, need_logits: bool = False, **forward_kw):
     """Forward + LM cross-entropy: ``(ce, lookahead, logits_or_None)``.
 
@@ -794,11 +795,7 @@ def lm_ce(model, input_ids, labels, *, aligned: bool = False, need_logits: bool 
     each packed document (``segments`` from the separator tokens)."""
     from chronos.mlx.chunked_ce import ce_chunk_for, chunked_lm_loss, chunked_shifted_lm_loss
     chunk = 0 if need_logits else ce_chunk_for(model.config, int(input_ids.shape[0]) * int(input_ids.shape[1]))
-    if getattr(model.config, "document_masking", False) and "segments" not in forward_kw:
-        from chronos.expert_clusters import segment_ids_mx
-        # Varlen packing: queries attend only inside their own document; the
-        # separator token closes the document it ends (segment_ids rule).
-        forward_kw["segments"] = segment_ids_mx(input_ids)
+    _with_document_segments(model.config, input_ids, forward_kw)
     if chunk:
         hidden, lookahead, _cache = model(input_ids, return_hidden=True, **forward_kw)
         loss_fn = chunked_lm_loss if aligned else chunked_shifted_lm_loss
@@ -807,6 +804,16 @@ def lm_ce(model, input_ids, labels, *, aligned: bool = False, need_logits: bool 
     if aligned:
         return _masked_lm_loss_aligned(logits, labels), lookahead, logits
     return _masked_lm_loss(logits, labels), lookahead, logits
+
+
+def validation_nll(model, ids, labels, *, aligned=False, **forward_kw):
+    """Summed NLL and supervised count under the same CE and masking as training."""
+    labels = _ids_to_mx(labels)
+    ce, _, _ = lm_ce(model, _ids_to_mx(ids), labels, aligned=aligned, **forward_kw)
+    count = mx.sum((labels if aligned else labels[:, 1:]) != -100)
+    mx.eval(ce, count)
+    n = int(count.item())
+    return float(ce.item()) * n, n
 
 
 def _ce_stage_loss(model, input_ids, labels, modality_inputs=None, modality_mask=None):
@@ -1488,14 +1495,9 @@ def run_mlx_stage(
         try:
             for vbatch in validation_loader:
                 ids, labels, media, media_mask = batch_modalities(vbatch)
-                labels = _ids_to_mx(labels)
-                logits, _, _ = model(_ids_to_mx(ids), logits_dtype=mx.float32,
-                                     modality_inputs=media, modality_mask=media_mask)
-                ce = _masked_lm_loss(logits, labels)
-                count = mx.sum(labels[:, 1:] != -100)
-                mx.eval(ce, count)
-                total_nll += float(ce.item()) * int(count.item())
-                valid_tokens += int(count.item())
+                nll, count = validation_nll(model, ids, labels, modality_inputs=media, modality_mask=media_mask)
+                total_nll += nll
+                valid_tokens += count
         finally:
             model.train(was_training)
         if valid_tokens:

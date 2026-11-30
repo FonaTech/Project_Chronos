@@ -22,6 +22,7 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from dataclasses import dataclass
 
 _TORCH_VERSION = tuple(int(p) for p in torch.__version__.split("+")[0].split(".")[:2])
 SDPA_NATIVE_GQA = _TORCH_VERSION >= (2, 5)
@@ -99,13 +100,29 @@ def key_keep_mask(attention_mask: torch.Tensor, S: int, T: int) -> torch.Tensor:
     return m[..., -S:, :]
 
 
+@dataclass(frozen=True)
+class DocumentMask:
+    segments: torch.Tensor
+    padding: torch.Tensor | None = None
+
+
 def build_attention_mask(S: int, T: int, device, *, past: int, window: int | None,
-                         attention_mask: torch.Tensor | None):
+                         attention_mask: torch.Tensor | DocumentMask | None):
     """Return ``(mask, is_causal)`` for :func:`attention`.
 
     The diagonal (each query's own key) is always kept, so left-padded query
     rows never have an empty softmax row (no NaN in any dtype).
     """
+    if isinstance(attention_mask, DocumentMask):
+        if attention_mask.segments.shape[-1] < T:
+            raise ValueError("document ids must cover all cached keys and new queries")
+        seg = attention_mask.segments[:, -T:]
+        same = seg[:, None, -S:, None] == seg[:, None, None, :]
+        allowed, causal = build_attention_mask(S, T, device, past=past, window=window,
+                                                attention_mask=attention_mask.padding)
+        if causal:
+            allowed = causal_allowed(S, T, device, past=past)
+        return same if allowed is None else same & allowed, False
     if attention_mask is None:
         if window is None and S == T:
             return None, S > 1          # fused causal kernel (flash on CUDA)
@@ -128,6 +145,43 @@ def attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, *, mask, is_cau
                                           is_causal=is_causal, scale=scale, **kwargs)
 
 
+def causal_attention(q, k, v, *, window, attention_mask, block_size, dropout_p, training, project_kv=None):
+    """Use only the visible key span of each query block, including the cached prefix."""
+    s, t = q.shape[2], k.shape[2]
+    packed = isinstance(attention_mask, DocumentMask)
+    padding = attention_mask.padding if packed else attention_mask
+    if block_size <= 0 or s <= block_size or dropout_p or padding is not None:
+        mask, causal = build_attention_mask(s, t, q.device, past=t-s, window=window, attention_mask=attention_mask)
+        if project_kv is not None:
+            k, v = project_kv(k, v)
+        return attention(q, k, v, mask=mask, is_causal=causal, dropout_p=dropout_p)
+    from torch.utils.checkpoint import checkpoint
+    seg = attention_mask.segments[:, -t:] if packed else None
+    if seg is not None and seg.shape[-1] < t:
+        raise ValueError("document ids must cover all cached keys and new queries")
+
+    def attend_span(query, keys, values, doc):
+        rows, cols = query.shape[2], keys.shape[2]
+        mask, causal = build_attention_mask(rows, cols, query.device, past=cols-rows, window=window,
+                                            attention_mask=DocumentMask(doc) if doc is not None else None)
+        if project_kv is not None:
+            keys, values = project_kv(keys, values)
+        return attention(query, keys, values, mask=mask, is_causal=causal, dropout_p=0.0)
+
+    outputs = []
+    for start in range(0, s, block_size):
+        end = min(s, start + block_size)
+        k0 = 0 if window is None else max(0, t - s + start - window + 1)
+        k1 = t - s + end
+        args = (q[:, :, start:end], k[:, :, k0:k1], v[:, :, k0:k1], None if seg is None else seg[:, k0:k1])
+        if training and torch.is_grad_enabled():
+            out = checkpoint(attend_span, *args, use_reentrant=False, preserve_rng_state=False)
+        else:
+            out = attend_span(*args)
+        outputs.append(out)
+    return torch.cat(outputs, dim=2)
+
+
 def lm_head_logits(hidden: torch.Tensor, weight: torch.Tensor, logits_dtype: torch.dtype | None = None):
     """LM head whose logits are born in ``logits_dtype``.
 
@@ -140,3 +194,23 @@ def lm_head_logits(hidden: torch.Tensor, weight: torch.Tensor, logits_dtype: tor
     if logits_dtype is None or logits_dtype == weight.dtype:
         return F.linear(hidden, weight)
     return F.linear(hidden.to(logits_dtype), weight.to(logits_dtype))
+
+
+def chunked_lm_loss(hidden, weight, labels, chunk_size):
+    """FP32 mean next-token CE from already shifted rows, bounded in forward and backward."""
+    from torch.utils.checkpoint import checkpoint
+    rows = hidden.reshape(-1, hidden.shape[-1])
+    labels = labels.reshape(-1)
+
+    def loss_sum(h, w, targets):
+        with torch.autocast(device_type=h.device.type, enabled=False):
+            return F.cross_entropy(F.linear(h.float(), w.float()), targets, ignore_index=-100, reduction="sum")
+
+    total = rows[:0].sum(dtype=torch.float32)
+    for start in range(0, len(labels), chunk_size):
+        args = rows[start:start + chunk_size], weight, labels[start:start + chunk_size]
+        if torch.is_grad_enabled():
+            total = total + checkpoint(loss_sum, *args, use_reentrant=False, preserve_rng_state=False)
+        else:
+            total = total + loss_sum(*args)
+    return total / labels.ne(-100).sum().clamp_min(1)
