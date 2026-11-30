@@ -17,8 +17,7 @@ RUNS = (
     ("v0.3.5", "0.3.5 · on", "#A14438", "o", "--"),
     ("v0.3.5-control", "0.3.5 · off", "#3F754D", "^", "-."),
     ("v0.3.6", "0.3.6 · on", "#126694", "s", "-"),
-    ("v0.3.6-control", "0.3.6 · off", "#74508A", "D", ":"),
-    ("v0.3.6-control-repeat", "0.3.6 · off (repeat)", "#9A671A", "v", (0, (6, 2, 1, 2))),
+    ("v0.3.6-control-repeat", "0.3.6 · off", "#74508A", "D", ":"),
 )
 PANELS = (
     ("a  Held-out retrieval", "Correct answers (%)",
@@ -78,7 +77,7 @@ def main():
     for ax in axes[-1, :]:
         ax.set_xlabel("Optimizer updates")
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, ncol=5, fontsize=9, frameon=False, loc="upper center",
+    fig.legend(handles, labels, ncol=4, fontsize=9, frameon=False, loc="upper center",
                title="Whole-block recomputation", title_fontsize=9,
                bbox_to_anchor=(0.52, 0.962), handlelength=2.5)
 

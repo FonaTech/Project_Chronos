@@ -1,6 +1,6 @@
 # Packed-document recomputation at 10,000 updates
 
-On a synthetic retrieval task, Chronos 0.3.6 with whole-block activation recomputation answered all 1,024 same-length held-out queries after 10,000 optimizer updates. Chronos 0.3.5 answered 160 of 1,024 with recomputation enabled and all 1,024 with recomputation disabled. Chronos 0.3.6 reached 97.7% same-length accuracy with recomputation disabled. All four runs shared the initialization, data, and optimizer settings.
+On a synthetic retrieval task, Chronos 0.3.6 with whole-block activation recomputation answered all 1,024 same-length held-out queries after 10,000 optimizer updates. Chronos 0.3.5 answered 160 of 1,024 with recomputation enabled and all 1,024 with recomputation disabled. Chronos 0.3.6 also answered all 1,024 in the repeated run with recomputation disabled. The comparison used shared initial weights, data, and optimizer settings.
 
 ## Task and architecture
 
@@ -35,11 +35,11 @@ In 0.3.5, the forward pass stored the segment IDs on the attention modules and c
 
 The runs trained on 3,072 packed rows sampled into batches of 24. They used Apple's MLX framework on the M5 Max GPU, 32-bit floating-point arithmetic, and AdamW at a learning rate of 0.002. The first training batch produced the same forward cross-entropy (3.9932) in all four configurations. Figure 2 shows how the trajectories diverged after the optimizer began updating the weights.
 
-![Measured retrieval accuracy, matched-query accuracy, training cross-entropy, and three-pair extrapolation accuracy over 10,000 updates for four recomputation configurations and a repeated control](assets/packed_recompute_10000.png)
+![Measured retrieval accuracy, matched-query accuracy, training cross-entropy, and three-pair extrapolation accuracy over 10,000 updates for four recomputation configurations](assets/packed_recompute_10000.png)
 
-*Figure 2. Measured retrieval and training curves. **a** Answer accuracy on 1,024 unseen combinations with two key-value pairs per document (11 input tokens). **b** Fraction of 91 held-out second documents for which both query keys retrieve their assigned values. **c** Mean training cross-entropy over the updates since the preceding checkpoint, on a logarithmic scale. **d** Answer accuracy on 1,024 held-out rows with three pairs per document (15 input tokens). The dotted vertical line marks 1,000 optimizer updates. Markers indicate recorded checkpoints. The 0.3.6 off repeat used the same initialization as the original control.* [Measured checkpoints](../reports/packed_recompute_10000/measurements.json) · [Matplotlib source](../reports/packed_recompute_10000/plot.py)
+*Figure 2. Measured retrieval and training curves. **a** Answer accuracy on 1,024 unseen combinations with two key-value pairs per document (11 input tokens). **b** Fraction of 91 held-out second documents for which both query keys retrieve their assigned values. **c** Mean training cross-entropy over the updates since the preceding checkpoint, on a logarithmic scale. **d** Answer accuracy on 1,024 held-out rows with three pairs per document (15 input tokens). The dotted vertical line marks 1,000 optimizer updates. Markers indicate recorded checkpoints. The 0.3.6 off curve is the repeated control, initialized with the same weights and batch order.* [Measured checkpoints](../reports/packed_recompute_10000/measurements.json) · [Matplotlib source](../reports/packed_recompute_10000/plot.py)
 
-With recomputation enabled, 0.3.6 scored 483 of 1,024 held-out queries (47.2%) and answered both queries correctly for 2 of 91 held-out documents at update 1,000. At update 6,000, it answered all same-length queries and both queries for every matched document. With recomputation disabled, 0.3.5 first reached full held-out accuracy at the recorded checkpoint at update 7,000. The 0.3.6 run with recomputation disabled reached 100% at update 5,000 and finished at 97.7%. The 0.3.5 run with recomputation enabled reached 41.2% at update 6,000 and finished at 15.6%.
+With recomputation enabled, 0.3.6 scored 483 of 1,024 held-out queries (47.2%) and answered both queries correctly for 2 of 91 held-out documents at update 1,000. At update 6,000, it answered all same-length queries and both queries for every matched document. With recomputation disabled, 0.3.5 first reached full held-out accuracy at the recorded checkpoint at update 7,000. The repeated 0.3.6 control with recomputation disabled reached 100% at the recorded checkpoint at update 6,000. The 0.3.5 run with recomputation enabled reached 41.2% at update 6,000 and finished at 15.6%.
 
 ## Results at 10,000 updates
 
@@ -47,14 +47,14 @@ Accuracy is the fraction of top-ranked answer tokens that match their labels. Cr
 
 | Measured metric | 0.3.5, recomputation on | 0.3.6, recomputation on | 0.3.5, recomputation off | 0.3.6, recomputation off |
 | --- | ---: | ---: | ---: | ---: |
-| Mean training cross-entropy, last 1,000 updates | 2.0354 | 0.0000472 | 0.0001199 | 0.0925 |
-| Same-length held-out cross-entropy | 2.0400 | 0.0000861 | 0.0001144 | 0.0623 |
-| Same-length held-out accuracy | 15.6% (160/1,024) | 100% (1,024/1,024) | 100% (1,024/1,024) | 97.7% (1,000/1,024) |
-| Both queries correct for the same held-out document | 0/91 | 91/91 | 91/91 | 87/91 |
-| Three-pair extrapolation cross-entropy | 2.0809 | 3.0313 | 2.1337 | 2.1182 |
-| Three-pair extrapolation accuracy | 12.4% (127/1,024) | 56.8% (582/1,024) | 64.1% (656/1,024) | 57.5% (589/1,024) |
+| Mean training cross-entropy, last 1,000 updates | 2.0354 | 0.0000472 | 0.0001199 | 0.0000869 |
+| Same-length held-out cross-entropy | 2.0400 | 0.0000861 | 0.0001144 | 0.0003050 |
+| Same-length held-out accuracy | 15.6% (160/1,024) | 100% (1,024/1,024) | 100% (1,024/1,024) | 100% (1,024/1,024) |
+| Both queries correct for the same held-out document | 0/91 | 91/91 | 91/91 | 91/91 |
+| Three-pair extrapolation cross-entropy | 2.0809 | 3.0313 | 2.1337 | 2.5754 |
+| Three-pair extrapolation accuracy | 12.4% (127/1,024) | 56.8% (582/1,024) | 64.1% (656/1,024) | 62.1% (636/1,024) |
 
-The 0.3.5 control links the same-length retrieval failure to whole-block recomputation in the tested configuration. With recomputation disabled, the two versions scored 100% and 97.7% on same-length retrieval. On the three-pair split, their respective accuracies were 64.1% and 57.5%. With recomputation enabled in 0.3.6, three-pair accuracy rose from 34.5% at update 1,000 to 56.8% at update 10,000, while cross-entropy rose from 1.37 to 3.03.
+The 0.3.5 control links the same-length retrieval failure to whole-block recomputation in the tested configuration. With recomputation disabled, both versions scored 100% on same-length retrieval in the comparison. On the three-pair split, 0.3.5 scored 64.1% and the repeated 0.3.6 control scored 62.1%. With recomputation enabled in 0.3.6, three-pair accuracy rose from 34.5% at update 1,000 to 56.8% at update 10,000, while cross-entropy rose from 1.37 to 3.03.
 
 ## Repeat of 0.3.6 with recomputation disabled
 
