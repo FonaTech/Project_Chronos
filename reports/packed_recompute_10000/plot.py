@@ -14,10 +14,11 @@ DEFAULT_OUTPUT = HERE.parent.parent / "docs" / "assets" / "packed_recompute_1000
 
 # Line styles and markers distinguish the configurations in grayscale.
 RUNS = (
-    ("v0.3.5", "0.3.5 · recompute on", "#A14438", "o", "--"),
-    ("v0.3.5-control", "0.3.5 · recompute off", "#3F754D", "^", "-."),
-    ("v0.3.6", "0.3.6 · recompute on", "#126694", "s", "-"),
-    ("v0.3.6-control", "0.3.6 · recompute off", "#74508A", "D", ":"),
+    ("v0.3.5", "0.3.5 · on", "#A14438", "o", "--"),
+    ("v0.3.5-control", "0.3.5 · off", "#3F754D", "^", "-."),
+    ("v0.3.6", "0.3.6 · on", "#126694", "s", "-"),
+    ("v0.3.6-control", "0.3.6 · off", "#74508A", "D", ":"),
+    ("v0.3.6-control-repeat", "0.3.6 · off (repeat)", "#9A671A", "v", (0, (6, 2, 1, 2))),
 )
 PANELS = (
     ("a  Held-out retrieval", "Correct answers (%)",
@@ -47,7 +48,7 @@ def main():
         "ytick.color": "#364453",
     })
     fig, axes = plt.subplots(2, 2, figsize=(10, 6.8), sharex=True)
-    fig.subplots_adjust(left=0.096, right=0.975, top=0.875, bottom=0.09, hspace=0.35, wspace=0.32)
+    fig.subplots_adjust(left=0.096, right=0.975, top=0.852, bottom=0.09, hspace=0.35, wspace=0.32)
 
     for ax, (title, label, value, scale) in zip(axes.flat, PANELS):
         for run, legend, color, marker, linestyle in RUNS:
@@ -77,8 +78,9 @@ def main():
     for ax in axes[-1, :]:
         ax.set_xlabel("Optimizer updates")
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, ncol=4, fontsize=9, frameon=False, loc="upper center",
-               bbox_to_anchor=(0.52, 0.962), handlelength=3.0)
+    fig.legend(handles, labels, ncol=5, fontsize=9, frameon=False, loc="upper center",
+               title="Whole-block recomputation", title_fontsize=9,
+               bbox_to_anchor=(0.52, 0.962), handlelength=2.5)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(args.output, dpi=180, facecolor="white")

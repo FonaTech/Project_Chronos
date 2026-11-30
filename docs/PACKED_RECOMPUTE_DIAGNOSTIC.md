@@ -35,9 +35,9 @@ In 0.3.5, the forward pass stored the segment IDs on the attention modules and c
 
 The runs trained on 3,072 packed rows sampled into batches of 24. They used Apple's MLX framework on the M5 Max GPU, 32-bit floating-point arithmetic, and AdamW at a learning rate of 0.002. The first training batch produced the same forward cross-entropy (3.9932) in all four configurations. Figure 2 shows how the trajectories diverged after the optimizer began updating the weights.
 
-![Measured retrieval accuracy, matched-query accuracy, training cross-entropy, and three-pair extrapolation accuracy over 10,000 updates for four recomputation configurations](assets/packed_recompute_10000.png)
+![Measured retrieval accuracy, matched-query accuracy, training cross-entropy, and three-pair extrapolation accuracy over 10,000 updates for four recomputation configurations and a repeated control](assets/packed_recompute_10000.png)
 
-*Figure 2. Measured retrieval and training curves. **a** Answer accuracy on 1,024 unseen combinations with two key-value pairs per document (11 input tokens). **b** Fraction of 91 held-out second documents for which both query keys retrieve their assigned values. **c** Mean training cross-entropy over the updates since the preceding checkpoint, on a logarithmic scale. **d** Answer accuracy on 1,024 held-out rows with three pairs per document (15 input tokens). The dotted vertical line marks 1,000 optimizer updates. Markers indicate recorded checkpoints from one initialization per configuration.* [Measured checkpoints](../reports/packed_recompute_10000/measurements.json) · [Matplotlib source](../reports/packed_recompute_10000/plot.py)
+*Figure 2. Measured retrieval and training curves. **a** Answer accuracy on 1,024 unseen combinations with two key-value pairs per document (11 input tokens). **b** Fraction of 91 held-out second documents for which both query keys retrieve their assigned values. **c** Mean training cross-entropy over the updates since the preceding checkpoint, on a logarithmic scale. **d** Answer accuracy on 1,024 held-out rows with three pairs per document (15 input tokens). The dotted vertical line marks 1,000 optimizer updates. Markers indicate recorded checkpoints. The 0.3.6 off repeat used the same initialization as the original control.* [Measured checkpoints](../reports/packed_recompute_10000/measurements.json) · [Matplotlib source](../reports/packed_recompute_10000/plot.py)
 
 With recomputation enabled, 0.3.6 scored 483 of 1,024 held-out queries (47.2%) and answered both queries correctly for 2 of 91 held-out documents at update 1,000. At update 6,000, it answered all same-length queries and both queries for every matched document. With recomputation disabled, 0.3.5 first reached full held-out accuracy at the recorded checkpoint at update 7,000. The 0.3.6 run with recomputation disabled reached 100% at update 5,000 and finished at 97.7%. The 0.3.5 run with recomputation enabled reached 41.2% at update 6,000 and finished at 15.6%.
 
@@ -56,6 +56,12 @@ Accuracy is the fraction of top-ranked answer tokens that match their labels. Cr
 
 The 0.3.5 control links the same-length retrieval failure to whole-block recomputation in the tested configuration. With recomputation disabled, the two versions scored 100% and 97.7% on same-length retrieval. On the three-pair split, their respective accuracies were 64.1% and 57.5%. With recomputation enabled in 0.3.6, three-pair accuracy rose from 34.5% at update 1,000 to 56.8% at update 10,000, while cross-entropy rose from 1.37 to 3.03.
 
+## Repeat of 0.3.6 with recomputation disabled
+
+The first 0.3.6 control scored 100% at update 9,000 and 97.7% at update 10,000. We repeated that control with identical initial weights, batches, and optimizer settings. The repeat reached 100% at update 6,000 and kept that score at every recorded checkpoint through update 10,000. It answered both queries for all 91 paired documents and scored 62.1% (636/1,024) on the three-pair split.
+
+Mean training cross-entropy over the last 1,000 updates was 0.0925 in the first control and 0.000087 in the repeat. Both runs completed all 10,000 updates. The late accuracy drop occurred in one of the two executions under the same settings. [Both execution traces](../reports/packed_recompute_10000/measurements.json)
+
 ## Scope and reproduction
 
 The diagnostic used one initialization and synthetic inputs of 11 or 15 tokens. The runs reused the data and the first 1,000 batches from the earlier diagnostic. The 0.3.5 run with recomputation enabled scored 19.1% at update 1,000 here and 41.2% in the earlier GPU execution with the same initialization and batch order. [Recorded run metadata and predictions](../reports/packed_recompute_10000/measurements.json)
@@ -70,6 +76,9 @@ MLX_ENABLE_TF32=0 python3 "$runner" --output "$run_dir" --source /path/to/chrono
 MLX_ENABLE_TF32=0 python3 "$runner" --output "$run_dir" --source /path/to/chronos-0.3.6 --version 0.3.6 --steps 10000
 MLX_ENABLE_TF32=0 python3 "$runner" --output "$run_dir" --source /path/to/chronos-0.3.5 --version 0.3.5 --recompute off --steps 10000
 MLX_ENABLE_TF32=0 python3 "$runner" --output "$run_dir" --source /path/to/chronos-0.3.6 --version 0.3.6 --recompute off --steps 10000
+repeat_dir=$(mktemp -d)
+cp "$run_dir/data.npz" "$run_dir/initial.safetensors" "$repeat_dir/"
+MLX_ENABLE_TF32=0 python3 "$runner" --output "$repeat_dir" --source /path/to/chronos-0.3.6 --version 0.3.6 --recompute off --steps 10000
 ```
 
 To redraw Figure 2 from the published measurements, run `python3 reports/packed_recompute_10000/plot.py`.
