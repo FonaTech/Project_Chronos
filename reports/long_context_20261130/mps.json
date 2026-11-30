@@ -1,0 +1,34 @@
+{
+  "device": "mps",
+  "torch": "2.10.0",
+  "precision": "bfloat16",
+  "full_steps": [
+    {
+      "shape": [
+        16,
+        512
+      ],
+      "seconds": 16.149959500180557,
+      "regularized_loss": 14.284194946289062,
+      "gradient_norm": 9.336394309997559
+    },
+    {
+      "shape": [
+        2,
+        4096
+      ],
+      "seconds": 7.33658608305268,
+      "regularized_loss": 14.04482650756836,
+      "gradient_norm": 10.937806129455566
+    },
+    {
+      "shape": [
+        1,
+        16384
+      ],
+      "seconds": 15.970039375126362,
+      "regularized_loss": 14.020183563232422,
+      "gradient_norm": 13.239234924316406
+    }
+  ]
+}

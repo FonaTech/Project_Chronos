@@ -20,7 +20,7 @@ import torch.nn.functional as F
 
 from .config import ChronosConfig
 from .kv_quant import kv_read, kv_store, resolve_kv_cache_dtype
-from .precision_ops import RMSNorm, apply_rope, attention, build_attention_mask, causal_allowed, rope_tables
+from .precision_ops import DocumentMask, RMSNorm, apply_rope, attention, build_attention_mask, causal_allowed, causal_attention, rope_tables
 
 
 class _RopeTables:
@@ -33,6 +33,7 @@ class _RopeTables:
     """
 
     def _init_rope(self, config, full_dim: int, rotated_dim: int) -> None:
+        self.attention_config = config
         layout = str(getattr(config, "rope_layout", "legacy_sliced") or "legacy_sliced")
         if layout == "per_head" and int(rotated_dim) % 2:
             raise ValueError(f"rope_layout='per_head' needs an even rotated dimension, got {rotated_dim}")
@@ -163,7 +164,7 @@ class MLAAttention(_RopeTables, nn.Module):
         return (not self.training) and S <= 8 and T > S
 
     def forward(self, x, position_embeddings, past_key_value=None, use_cache=False, attention_mask=None,
-                kv_override=None, return_shared_kv=False):
+                kv_override=None, return_shared_kv=False, share_projected=False):
         """MLA attention.
 
         Cache entries are ``(c_kv,)`` or, with ``mla_cache_rope``,
@@ -220,25 +221,44 @@ class MLAAttention(_RopeTables, nn.Module):
                 k_rope = self._rotated_k_rope(c_kv_full, 0)
 
         T = c_kv_full.shape[1]
-        mask, is_causal = build_attention_mask(S, T, x.device, past=T - S, window=None,
-                                               attention_mask=attention_mask)
         dropout_p = self.dropout if self.training else 0.0
         if self._use_absorbed(S, T):
+            mask, is_causal = build_attention_mask(S, T, x.device, past=T - S, window=None,
+                                                   attention_mask=attention_mask)
             out = self._absorbed_attention(q_nope, q_rope, c_kv_full, k_rope, mask, is_causal, dropout_p)
         else:
-            k_nope = self.k_nope_proj(c_kv_full).view(B, T, self.n_kv_heads, self.nope_dim)
-            v = self.v_proj(c_kv_full).view(B, T, self.n_kv_heads, self.head_dim)
-            q = torch.cat([q_nope, q_rope], dim=-1)                         # [B, S, nH, head_dim]
-            k = torch.cat([k_nope, k_rope], dim=-1)                         # [B, T, nKV, head_dim]
-            # Fused attention: native GQA, FP32 softmax inside the kernel.
-            out = attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), mask=mask,
-                            is_causal=is_causal, dropout_p=dropout_p)
+            block = self.attention_config.attention_block_size
+            rebuild = (self.training and self.attention_config.mla_upproj_recompute and 0 < block < S
+                       and not dropout_p and (attention_mask is None or
+                       (isinstance(attention_mask, DocumentMask) and attention_mask.padding is None)))
+            if rebuild:
+                # Keep the compressed operands as checkpoint inputs, then expand only the visible span.
+                keys, values = c_kv_full[:, None], k_rope.transpose(1, 2)
+            else:
+                if kv_override is not None and len(kv_override) == 4:
+                    keys, values = kv_override[2:]
+                else:
+                    keys, values = self._expand_kv(c_kv_full[:, None], k_rope.transpose(1, 2))
+                if return_shared_kv and share_projected:
+                    shared_kv = (c_kv_full, k_rope, keys, values)
+            q = torch.cat([q_nope, q_rope], dim=-1)
+            out = causal_attention(q.transpose(1, 2), keys, values, window=None,
+                                   attention_mask=attention_mask, block_size=block, dropout_p=dropout_p,
+                                   training=self.training, project_kv=self._expand_kv if rebuild else None)
             out = out.transpose(1, 2)
 
         out = out.reshape(B, S, -1)
         if return_shared_kv:
             return self.resid_dropout(self.o_proj(out)), past_kv, shared_kv
         return self.resid_dropout(self.o_proj(out)), past_kv
+
+    def _expand_kv(self, latent, rotated):
+        c = latent.squeeze(1)
+        batch, length, _ = c.shape
+        k_nope = self.k_nope_proj(c).reshape(batch, length, self.n_kv_heads, self.nope_dim)
+        values = self.v_proj(c).reshape(batch, length, self.n_kv_heads, self.head_dim)
+        keys = torch.cat([k_nope.transpose(1, 2), rotated], dim=-1)
+        return keys, values.transpose(1, 2)
 
     def _rotated_k_rope(self, c_kv: torch.Tensor, start: int) -> torch.Tensor:
         B, T, _ = c_kv.shape
@@ -377,11 +397,10 @@ class SlidingWindowAttention(_RopeTables, nn.Module):
             past_kv = (xk, xv, past_len + S) if keep is None else (xk[:, -keep:], xv[:, -keep:], past_len + S)
         shared_kv = (xk, xv, past_len + S)
 
-        T = xk.shape[1]
-        mask, is_causal = build_attention_mask(S, T, x.device, past=cached_len, window=self.window_size,
-                                               attention_mask=attention_mask)
-        out = attention(xq.transpose(1, 2), xk.transpose(1, 2), xv.transpose(1, 2), mask=mask,
-                        is_causal=is_causal, dropout_p=self.dropout if self.training else 0.0)
+        out = causal_attention(xq.transpose(1, 2), xk.transpose(1, 2), xv.transpose(1, 2),
+                               window=self.window_size, attention_mask=attention_mask,
+                               block_size=self.attention_config.attention_block_size,
+                               dropout_p=self.dropout if self.training else 0.0, training=self.training)
 
         out = out.transpose(1, 2).reshape(B, S, -1)
         if return_shared_kv:

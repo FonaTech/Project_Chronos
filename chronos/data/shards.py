@@ -33,6 +33,17 @@ def dtype_for(vocab_size: int):
 _dtype_for = dtype_for       # pre-0.3.1a2 name
 
 
+def supervised_window_start(length, first_target, width):
+    """Keep the prefix if it teaches a token. Otherwise keep a contiguous
+    window around the start of the answer, reserving at least half for context.
+    A short answer at the end still gets all the context that fits."""
+    if width < 2:
+        raise ValueError("a causal training window needs at least two tokens")
+    if first_target < width:
+        return 0
+    return min(length - width, first_target - (width + 1) // 2)
+
+
 def manifest_dtype(shards_dir: str, default=np.uint16):
     """Token dtype recorded in ``<shards_dir>/shards_manifest.json`` (``default`` if absent)."""
     path = os.path.join(shards_dir, "shards_manifest.json")
@@ -147,7 +158,10 @@ class SFTRecords:
             pos = 0
             while pos < width:
                 si, ri, n = self.index[int(self.rng.integers(0, len(self.index)))]
-                off = self.offsets[si][ri]
+                start = 0
+                if pos == 0 and n > width:
+                    start = supervised_window_start(int(n), int(self.plens[si][ri]), width)
+                off = self.offsets[si][ri] + start
                 take = min(int(n), width - pos)
                 seq = np.asarray(self.tokens[si][off:off + take], dtype=np.int32)
                 ids[r, pos:pos + take] = seq
@@ -155,7 +169,7 @@ class SFTRecords:
                 if lm is not None:
                     keep = np.asarray(lm[off:off + take]).astype(bool)
                 else:
-                    keep = np.arange(take) >= int(self.plens[si][ri])
+                    keep = start + np.arange(take) >= int(self.plens[si][ri])
                 labels[r, pos:pos + take] = np.where(keep, seq, -100)
                 pos += take
                 if pos < width:

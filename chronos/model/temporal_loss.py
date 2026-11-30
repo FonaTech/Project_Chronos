@@ -30,7 +30,20 @@ def _teacher_groups(teacher: torch.Tensor, groups: int) -> torch.Tensor:
     return teacher.index_select(2, indices)
 
 
-def temporal_locality_loss(expert_probs_seq: torch.Tensor) -> torch.Tensor:
+def _pair_mean(values, token_mask, segments, offset):
+    keep = None if token_mask is None else token_mask[:, :-offset] & token_mask[:, offset:]
+    if segments is not None:
+        same = segments[:, :-offset] == segments[:, offset:]
+        keep = same if keep is None else keep & same
+    if keep is None:
+        return values.mean()
+    while keep.ndim < values.ndim:
+        keep = keep.unsqueeze(-1)
+    keep = keep.expand_as(values)
+    return (values * keep).sum() / keep.sum().clamp_min(1)
+
+
+def temporal_locality_loss(expert_probs_seq: torch.Tensor, token_mask=None, segments=None, grad_span=0) -> torch.Tensor:
     """
     Penalizes large routing distribution shifts between adjacent time steps.
 
@@ -41,13 +54,18 @@ def temporal_locality_loss(expert_probs_seq: torch.Tensor) -> torch.Tensor:
     Returns:
         scalar loss
     """
-    diff = expert_probs_seq[:, 1:, :] - expert_probs_seq[:, :-1, :]
-    return (diff ** 2).sum(dim=-1).mean()
+    prev = expert_probs_seq[:, :-1]
+    if grad_span > 0 and prev.shape[1] > 1:
+        edge = torch.arange(prev.shape[1], device=prev.device) % grad_span == grad_span - 1
+        prev = torch.where(edge[None, :, None], prev.detach(), prev)
+    diff = expert_probs_seq[:, 1:, :] - prev
+    return _pair_mean(diff.square().sum(dim=-1), token_mask, segments, 1)
 
 
 def router_locality_loss(
     expert_probs_seq: torch.Tensor,
     num_experts_per_tok: int,
+    token_mask=None, segments=None,
 ) -> torch.Tensor:
     """Encourage adjacent tokens to keep overlapping routed expert sets.
 
@@ -64,19 +82,22 @@ def router_locality_loss(
     target_ids = torch.topk(prev, k=top_k, dim=-1).indices
     target_mask = F.one_hot(target_ids, num_classes=E).sum(dim=-2).to(cur.dtype)
     overlap_mass = (cur * target_mask).sum(dim=-1).clamp_min(1e-9)
-    return (-torch.log(overlap_mass / float(top_k))).mean()
+    return _pair_mean(-torch.log((overlap_mass / top_k).clamp_min(1e-9)), token_mask, segments, 1)
 
 
-def _window_cluster_mass(router_4d: torch.Tensor, membership: torch.Tensor, window: int):
-    """``[W, C]``: routing mass per cluster for each window (tokens × every dispatch)."""
+def _window_cluster_mass(router_4d: torch.Tensor, membership: torch.Tensor, window: int, token_mask=None):
+    """Cluster mass and real-token weight per window, including a final partial window."""
     B, S, V, E = router_4d.shape
     C = int(membership.shape[1])
     w = S if int(window or 0) <= 0 else min(int(window), S)
-    n = S // w
-    if n <= 0 or C <= 1:
+    if C <= 1:
         return None
-    mass = torch.einsum("bsve,ec->bsvc", router_4d.float(), membership.to(router_4d.device, torch.float32))
-    return mass[:, : n * w].reshape(B, n, w, V, C).mean(dim=(2, 3)).reshape(B * n, C)
+    mass = router_4d.float().mean(dim=2) @ membership.to(router_4d.device, torch.float32)
+    keep = torch.ones_like(mass[..., 0]) if token_mask is None else token_mask.float()
+    tail = (-S) % w
+    counts = F.pad(keep, (0, tail)).reshape(B, -1, w).sum(dim=2).reshape(-1)
+    totals = F.pad(mass * keep[..., None], (0, 0, 0, tail)).reshape(B, -1, w, C).sum(dim=2).reshape(-1, C)
+    return totals / counts.clamp_min(1)[:, None], counts / counts.sum().clamp_min(1)
 
 
 def _entropy(p: torch.Tensor) -> torch.Tensor:
@@ -108,6 +129,7 @@ def cluster_locality_loss(
     membership: torch.Tensor,
     window: int = 0,
     budget: int = 0,
+    token_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Cluster-locality constraint over a stream and its recurrent iterations.
 
@@ -128,13 +150,15 @@ def cluster_locality_loss(
     """
     if router_4d is None or router_4d.dim() != 4:
         return torch.tensor(0.0)
-    pw = _window_cluster_mass(router_4d, membership, window)
-    if pw is None:
+    pooled = _window_cluster_mass(router_4d, membership, window, token_mask)
+    if pooled is None:
         return router_4d.new_zeros(())
+    pw, weight = pooled
+    marginal = (pw * weight[:, None]).sum(dim=0)
     log_c = math.log(int(membership.shape[1]))
     if budget > 0:      # budget objective: balance over clusters + mass outside each window's top clusters
-        return 1.0 - _entropy(pw.mean(dim=0)) / log_c + cluster_spill(pw, budget).mean()
-    mutual = _entropy(pw.mean(dim=0)) - _entropy(pw).mean()
+        return 1.0 - _entropy(marginal) / log_c + (cluster_spill(pw, budget) * weight).sum()
+    mutual = _entropy(marginal) - (_entropy(pw) * weight).sum()
     return 1.0 - mutual / log_c
 
 
@@ -185,19 +209,20 @@ def cluster_routing_metrics(router_4d: torch.Tensor, membership: torch.Tensor, t
         B, S, V, E = router_4d.shape
         C = int(membership.shape[1])
         w = S if int(window or 0) <= 0 else min(int(window), S)
-        n = S // w
-        pw = _window_cluster_mass(router_4d, membership, window)
-        if pw is None:
+        pooled = _window_cluster_mass(router_4d, membership, window)
+        if pooled is None:
             return {}
+        pw, weight = pooled
         log_c = math.log(C)
         k = max(1, min(int(top_k), E))
         cid = membership.to(router_4d.device).argmax(dim=-1)[router_4d.float().topk(k, dim=-1).indices]
         hit = torch.zeros(B, S, V, C, device=router_4d.device).scatter_(-1, cid, 1.0)
-        touched = hit[:, : n * w].reshape(B, n, w * V, C).amax(dim=2).sum(dim=-1)
+        hit = F.pad(hit.amax(dim=2), (0, 0, 0, (-S) % w))
+        touched = hit.reshape(B, -1, w, C).amax(dim=2).sum(dim=-1)
         return {
-            "cluster_window_entropy": float(_entropy(pw).mean() / log_c),
-            "cluster_marginal_entropy": float(_entropy(pw.mean(dim=0)) / log_c),
-            "clusters_per_window": float(touched.mean()),
+            "cluster_window_entropy": float((_entropy(pw) * weight).sum() / log_c),
+            "cluster_marginal_entropy": float(_entropy((pw * weight[:, None]).sum(dim=0)) / log_c),
+            "clusters_per_window": float((touched.flatten() * weight).sum()),
         }
 
 
@@ -284,6 +309,7 @@ def lookahead_supervision_loss(
     lookahead_probs: torch.Tensor,
     teacher_router_probs: torch.Tensor,
     lookahead_steps: int,
+    token_mask=None, segments=None,
 ) -> torch.Tensor:
     """
     Teacher-forcing loss for the LookaheadRouter.
@@ -330,7 +356,7 @@ def lookahead_supervision_loss(
         # Soft-target CE: −Σ_e P · log Q
         log_pred = pred_k.clamp_min(1e-9).log()
         ce = -(teacher_k * log_pred).sum(dim=-1)        # [B, S-k]
-        total = total + ce.mean()
+        total = total + _pair_mean(ce, token_mask, segments, k)
         valid_terms += 1
     if valid_terms == 0:
         return lookahead_probs.new_zeros(())
@@ -342,6 +368,7 @@ def lookahead_topk_hit_loss(
     teacher_router_probs: torch.Tensor,
     lookahead_steps: int,
     num_experts_per_tok: int,
+    token_mask=None, segments=None,
 ) -> torch.Tensor:
     """
     Differentiable top-k recall proxy for prefetch quality.
@@ -376,7 +403,7 @@ def lookahead_topk_hit_loss(
         hit_mass = (pred_k * target_mask).sum(dim=-1).clamp_min(1e-9)
         # Divide by top_k so a uniform predictor has comparable scale across
         # top-k values; minimizing -log mass rewards covering the set.
-        total = total + (-torch.log(hit_mass / float(top_k))).mean()
+        total = total + _pair_mean(-torch.log((hit_mass / top_k).clamp_min(1e-9)), token_mask, segments, k)
         valid_terms += 1
     if valid_terms == 0:
         return lookahead_probs.new_zeros(())
@@ -388,6 +415,7 @@ def lookahead_union_loss(
     teacher_router_probs: torch.Tensor,
     lookahead_steps: int,
     num_experts_per_tok: int,
+    token_mask=None, segments=None,
 ) -> torch.Tensor:
     """Predict the union of experts needed over the future prefetch window."""
     if lookahead_probs is None or teacher_router_probs is None:
@@ -410,7 +438,7 @@ def lookahead_union_loss(
     pred_union = lookahead_probs[:, :S - K, 1:K + 1, :, :].amax(dim=2)
     hit_mass = (pred_union * union_target).sum(dim=-1).clamp_min(1e-9)
     target_count = union_target.sum(dim=-1).clamp_min(1.0)
-    return (-torch.log(hit_mass / target_count)).mean()
+    return _pair_mean(-torch.log((hit_mass / target_count).clamp_min(1e-9)), token_mask, segments, K)
 
 
 def total_loss(

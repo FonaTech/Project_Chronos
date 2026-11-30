@@ -26,13 +26,6 @@ class LazyExpertPlaceholder(nn.Module):
         raise RuntimeError("lazy expert placeholder executed before materialization")
 
 
-def _run_expert(expert: nn.Module, x: torch.Tensor) -> torch.Tensor:
-    """Run a materialized expert.  Expert pages are stored and promoted in the
-    model's compute dtype (``ExpertStore`` follows the trunk), so there is no
-    cast here; a mismatch is a loading bug and fails loudly."""
-    return expert(x)
-
-
 class ChronosMOEFeedForward(nn.Module):
     """
     Routed SwiGLU experts plus:
@@ -98,6 +91,7 @@ class ChronosMOEFeedForward(nn.Module):
         self.router_scope = str(getattr(config, "router_scope", "per_iteration") or "per_iteration")
         self._shared_topk_idx: torch.Tensor | None = None
         self.fallback_mask_prob = float(getattr(config, "fallback_mask_prob", 0.0))
+        self.config = config
         self.runtime_miss_policy = "fallback_diagnostic"
         self.runtime_on_demand_loader = None
         self.runtime_touch_expert = None
@@ -119,9 +113,21 @@ class ChronosMOEFeedForward(nn.Module):
         self.aux_loss_raw = torch.stack(self._iteration_aux_raw).mean()
         self.aux_loss = self.aux_loss_raw * self.router_aux_loss_coef
 
+    def _run_expert(self, expert, tokens, dispatch_tokens):
+        cfg = self.config
+        chunk = cfg.moe_chunk_tokens
+        split = 0 < chunk < dispatch_tokens
+        recompute = cfg.activation_checkpointing and cfg.recompute_scope == "mlp"
+        if not self.training or not torch.is_grad_enabled() or not (split or recompute):
+            return expert(tokens)
+        from torch.utils.checkpoint import checkpoint
+        parts = tokens.split(chunk) if split else (tokens,)
+        outputs = [checkpoint(expert, part, use_reentrant=False) for part in parts]
+        return outputs[0] if len(outputs) == 1 else torch.cat(outputs)
+
     def _shared_expert_output(self, x_flat: torch.Tensor) -> torch.Tensor:
         """Average output of all shared experts."""
-        out = sum(e(x_flat) for e in self.shared_experts)
+        out = sum(self._run_expert(e, x_flat, x_flat.shape[0]) for e in self.shared_experts)
         return out / len(self.shared_experts)
 
     def forward(
@@ -213,7 +219,7 @@ class ChronosMOEFeedForward(nn.Module):
                 if count:
                     token_idx = rows[offset:offset + count]
                     weight = row_weight[offset:offset + count]
-                    y.index_add_(0, token_idx, expert(x_flat[token_idx]) * weight)
+                    y.index_add_(0, token_idx, self._run_expert(expert, x_flat[token_idx], x_flat.shape[0]) * weight)
                     offset += count
                 elif self.training:
                     # Dead-expert handling: keep the autograd edge alive
@@ -317,7 +323,7 @@ class ChronosMOEFeedForward(nn.Module):
                     if not expert_available and available_expert_mask is not None and not self.training:
                         self.last_on_demand_experts.append(int(i))
                         self.last_on_demand_weight_mass += selected_mass
-                    blended = _run_expert(self.experts[i], x_flat[token_idx])    # [T, H]
+                    blended = self._run_expert(self.experts[i], x_flat[token_idx], x_flat.shape[0])    # [T, H]
                 else:
                     loaded = False
                     loader = getattr(self, "runtime_on_demand_loader", None)
@@ -336,7 +342,7 @@ class ChronosMOEFeedForward(nn.Module):
                     if loaded and not isinstance(self.experts[i], LazyExpertPlaceholder):
                         self.last_on_demand_experts.append(int(i))
                         self.last_on_demand_weight_mass += selected_mass
-                        blended = _run_expert(self.experts[i], x_flat[token_idx])
+                        blended = self._run_expert(self.experts[i], x_flat[token_idx], x_flat.shape[0])
                     else:
                         if (not self.training and
                                 self.runtime_miss_policy == "sync_on_demand"):

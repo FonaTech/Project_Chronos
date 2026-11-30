@@ -163,7 +163,7 @@ flowchart TB
 ```
 *Figure 6. The two MLX recomputation scopes. Whole-block recomputation can reclaim attention and feed-forward saved state. MLP scope retains attention state and targets the feed-forward region only. MLP, multilayer perceptron; MoE, mixture of experts; FFN, feed-forward network.*
 
-`activation_checkpointing=True` enables the outer recomputation mechanism during training without incoming cache. `recompute_scope="block"` applies `recompute_policy` to selected blocks; its policies are `all`, `mla`, `swa` and `alternate`. MLX also supports `recompute_scope="mlp"` for only the feed-forward region. These are fields, rather than separate `recompute_block` and `recompute_mlp` booleans. [Scope implementation](../chronos/mlx/model.py#L126), [block selection](../chronos/mlx/model.py#L238)
+`activation_checkpointing=True` enables the outer recomputation mechanism during training without incoming cache. `recompute_scope="block"` applies `recompute_policy` to selected blocks; its policies are `all`, `mla`, `swa` and `alternate`. Both PyTorch and MLX support `recompute_scope="mlp"` to recompute the feed-forward region. These are fields, rather than separate `recompute_block` and `recompute_mlp` booleans. [Scope implementation](../chronos/mlx/model.py#L126), [block selection](../chronos/mlx/model.py#L238)
 
 Sparse expert dispatch can also chunk flattened tokens with `moe_chunk_tokens`. In the MLX training path, each dispatch chunk is checkpointed, reducing the lifetime of gate/up activations of approximate shape $[ck,d_e]$, where $k$ is routed top-$k$ and $d_e$ expert intermediate width. Router outputs and final sequence tensors still exist outside this working set. [MoE chunking](../chronos/mlx/moe.py#L143)
 
@@ -199,9 +199,9 @@ The same JSON also records synthetic full-model and single-MLA-layer block sweep
 |---|---|---|
 | `attention_block_size` | 0 | Query-block size; zero disables the blockwise path. |
 | `ce_chunk_size` | 0 | Flattened rows per training-loss chunk; zero keeps full logits. |
-| `moe_chunk_tokens` | 0 | MLX training expert-dispatch chunk size. |
+| `moe_chunk_tokens` | 0 | Token chunk size for expert computation during training on both backends. |
 | `activation_checkpointing` | false | Enable outer activation recomputation. |
-| `recompute_scope` | `block` | Full block or MLX feed-forward-only scope. |
+| `recompute_scope` | `block` | Full block or feed-forward-only scope on both backends. |
 | `recompute_policy` | `all` | Block-selection rule for block scope. |
 | `mla_upproj_recompute` | false | Rebuild expanded MLA K/V inside blockwise attention. |
 | `document_masking` | false | Restrict attention to matching packed-document IDs. |
@@ -209,3 +209,5 @@ The same JSON also records synthetic full-model and single-MLA-layer block sweep
 The defaults and accepted choices are in [ChronosConfig](../chronos/model/config.py#L125). These independent fields should be set explicitly in a benchmark manifest. There is no implemented master flag that silently enables all of them.
 
 The release has no measured full-training length-curriculum curve and no recorded 128k or 256k arm in the cited experiment. It also lacks the original SWA layer-level raw memory log. Further claims require repeated end-to-end measurements, gradient/loss parity checks, documented peak-memory APIs, long-context task evaluation and a trained checkpoint with its exact position-encoding configuration.
+
+The [0.3.6 kernel measurements](../reports/long_context_20261130/README.md) cover packed-document gradients, BF16 execution through 16,384 tokens on both Apple GPU backends, and a paired benchmark of recurrent MLA projection reuse.

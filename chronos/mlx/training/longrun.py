@@ -28,7 +28,6 @@ import time
 from dataclasses import asdict, dataclass, field
 
 import mlx.core as mx
-import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
 from mlx.utils import tree_flatten, tree_unflatten
@@ -279,6 +278,8 @@ class PretrainSource:
 
 
 class SFTSource:
+    pack_len = 0  # Sources that supply their own records may omit packed drawing.
+
     def __init__(self, shards_dir, seed, pack_len: int = 0):
         self.pack_len = int(pack_len or 0)
         from chronos.data.shards import SFTRecords
@@ -496,19 +497,20 @@ class LongRun:
         return norm
 
     def _validate(self, source, phase, n_batches=8) -> float:
+        from chronos.mlx.training.trainer import validation_nll
+        was_training = self.model.training
         self.model.eval()
         total, count = 0.0, 0
-        for ids, labels in source.valid_batches(n_batches, phase.micro_tokens):
-            logits, _, _ = self.model(mx.array(ids, dtype=mx.int32), logits_dtype=mx.float32)
-            lb = mx.array(labels, dtype=mx.int32).reshape(-1)
-            mask = lb != -100
-            ce = nn.losses.cross_entropy(logits.reshape(-1, logits.shape[-1]),
-                                         mx.where(mask, lb, 0), reduction="none")
-            s, n = (ce * mask).sum(), mask.sum()
-            mx.eval(s, n)
-            total, count = total + float(s.item()), count + int(n.item())
-        self.model.train()
-        return total / max(count, 1)
+        try:
+            for ids, labels in source.valid_batches(n_batches, phase.micro_tokens):
+                nll, n = validation_nll(self.model, ids, labels, aligned=True)
+                total += nll
+                count += n
+        finally:
+            self.model.train(was_training)
+        if not count:
+            raise ValueError("validation batches contain no supervised tokens")
+        return total / count
 
     def run_phase(self, pi: int, deadline_s: float, max_steps: int | None = None):
         """Train phase ``pi`` until its step total, its deadline, or ``max_steps``

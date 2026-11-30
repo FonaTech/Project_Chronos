@@ -198,36 +198,46 @@ def chronos_loss_term(
     """
     loss = base_loss
 
-    if aux_loss is not None:
-        lambda_balance = float(getattr(config, "lambda_balance", 0.0))
-        if lambda_balance > 0.0:
-            # Prefer the un-scaled raw aux summed across MoE layers so we
-            # don't double-multiply by router_aux_loss_coef. Falls back to
-            # whatever the model handed us if aux_loss_raw isn't populated
-            # (e.g. eval-mode forward).
-            raw_total = base_loss.new_zeros(())
-            saw_raw = False
-            for layer in model.model.layers:
-                mlp = getattr(layer, "mlp", None)
-                if isinstance(mlp, ChronosMOEFeedForward) and mlp.aux_loss_raw is not None:
-                    raw_total = raw_total + mlp.aux_loss_raw
-                    saw_raw = True
-            aux_term = raw_total if saw_raw else aux_loss
-            loss = loss + lambda_balance * aux_term
-
     router_4d = collect_iteration_router_probs(model, with_grad=True)
-    if router_4d is not None and router_4d.shape[1] > 1:
-        # Locality must hold within each dispatch (virtual layer). Averaging
-        # layers lets opposite routing changes cancel and hides page churn.
-        router_mean = router_4d.permute(0, 2, 1, 3).flatten(0, 1)
+    mask = real_token_mask_torch(labels) if labels is not None else None
+    lambda_balance = float(getattr(config, "lambda_balance", 0.0))
+    if lambda_balance > 0 and aux_loss is not None:
+        if router_4d is None:
+            loss = loss + lambda_balance * aux_loss
+        else:
+            # Match MLX's sum over virtual layers and exclude padding. The
+            # zero edge retains the dead-expert bookkeeping of the MoE block.
+            b, s, layers, experts = router_4d.shape
+            k = max(1, min(int(config.num_experts_per_tok), experts))
+            weights = router_4d.new_ones(b, s) if mask is None else mask.float()
+            weights = weights / weights.sum().clamp_min(1)
+            scores = router_4d.permute(2, 0, 1, 3).reshape(layers, b * s, experts)
+            indices = scores.detach().topk(k, sorted=False).indices
+            counts = weights.reshape(1, -1, 1).expand_as(indices)
+            load = scores.new_zeros(layers, experts).scatter_add(1, indices.flatten(1), counts.flatten(1))
+            importance = (scores * weights.reshape(1, -1, 1)).sum(dim=1)
+            loss = loss + lambda_balance * ((load * importance).sum() * experts + 0 * aux_loss)
+
+    if router_4d is not None and router_4d.shape[1] > 0:
+        router_mean = router_4d.mean(dim=2)
+        reset = bool(getattr(config, "reset_router_at_documents", False))
+        reset_look = getattr(config, "reset_lookahead_at_documents", None)
+        reset_look = reset if reset_look is None else reset_look
+        docs = None
+        if input_ids is not None and (reset or reset_look):
+            from chronos.expert_clusters import SEGMENT_BOUNDARY_ID
+            boundary = input_ids.eq(SEGMENT_BOUNDARY_ID).long()
+            docs = boundary.cumsum(dim=1) - boundary
+        router_docs = docs if reset else None
+        look_docs = docs if reset_look else None
         lambda_temporal = float(getattr(config, "lambda_temporal", 0.0))
-        if lambda_temporal > 0.0:
-            loss = loss + lambda_temporal * temporal_locality_loss(router_mean)
+        if lambda_temporal > 0.0 and router_mean.shape[1] > 1:
+            loss = loss + lambda_temporal * temporal_locality_loss(
+                router_mean, mask, router_docs, getattr(config, "temporal_grad_span", 0))
         lambda_router_locality = float(getattr(config, "lambda_router_locality", 0.0))
         if lambda_router_locality > 0.0:
             loss = loss + lambda_router_locality * router_locality_loss(
-                router_mean,
-                int(getattr(config, "num_experts_per_tok", 1) or 1),
+                router_mean, int(getattr(config, "num_experts_per_tok", 1) or 1), mask, router_docs,
             )
         lambda_cluster = float(getattr(config, "lambda_cluster_locality", 0.0) or 0.0)
         if lambda_cluster > 0.0:
@@ -238,17 +248,15 @@ def chronos_loss_term(
             budget = cluster_budget(config)
             if cluster_locality_mode(config) == "segment" and input_ids is not None:
                 ids = input_ids.detach().cpu().numpy()
-                mask = None if labels is None else real_token_mask_torch(labels)
                 cluster_term = segment_cluster_loss(source, membership, segment_ids(ids, window), mask, budget=budget)
             else:
-                cluster_term = cluster_locality_loss(source, membership, window, budget=budget)
+                cluster_term = cluster_locality_loss(source, membership, window, budget=budget, token_mask=mask)
             loss = loss + lambda_cluster * cluster_term
 
         lambda_iteration = float(getattr(config, "lambda_iteration_cluster", 0.0) or 0.0)
         if lambda_iteration > 0.0:
             iteration_probs = recurrent_iteration_probs(model, config)
             if iteration_probs is not None:
-                mask = None if labels is None else real_token_mask_torch(labels)
                 loss = loss + lambda_iteration * iteration_cluster_spread(iteration_probs, cluster_membership_tensor(config, iteration_probs.device), mask)
 
         lambda_lookahead = float(getattr(config, "lambda_lookahead", 0.0))
@@ -263,7 +271,7 @@ def chronos_loss_term(
             source = (iteration_mean_router_probs(model) if getattr(config, "lookahead_teacher_scope", "first") == "iterations"
                     else first_iteration_router_probs(model))
             teacher = lookahead_teacher(source, lookahead_probs, config)
-            la = lookahead_supervision_loss(lookahead_probs, teacher, lookahead_steps)
+            la = lookahead_supervision_loss(lookahead_probs, teacher, lookahead_steps, mask, look_docs)
             loss = loss + lambda_lookahead * la
             lambda_lookahead_topk = float(getattr(config, "lambda_lookahead_topk", 0.0))
             if lambda_lookahead_topk > 0.0:
@@ -271,7 +279,7 @@ def chronos_loss_term(
                     lookahead_probs,
                     teacher,
                     lookahead_steps,
-                    int(getattr(config, "num_experts_per_tok", 1) or 1),
+                    int(getattr(config, "num_experts_per_tok", 1) or 1), mask, look_docs,
                 )
                 loss = loss + lambda_lookahead_topk * topk_loss
             lambda_lookahead_union = float(getattr(config, "lambda_lookahead_union", 0.0))
@@ -280,7 +288,7 @@ def chronos_loss_term(
                     lookahead_probs,
                     teacher,
                     lookahead_steps,
-                    int(getattr(config, "num_experts_per_tok", 1) or 1),
+                    int(getattr(config, "num_experts_per_tok", 1) or 1), mask, look_docs,
                 )
                 loss = loss + lambda_lookahead_union * union_loss
     # Recurrent-depth regularizers are exposed by ChronosModel without

@@ -279,22 +279,7 @@ class FlexibleDataset(_StreamingJSONLBase):
 
     def __getitem__(self, index):
         record = self._read_record(index)
-        text = _extract_text(record)
-        tok = self.tokenizer(
-            text, add_special_tokens=False,
-            max_length=self.max_length - 2, truncation=True,
-        )
-        tokens = (
-            [self.tokenizer.bos_token_id]
-            + tok.input_ids
-            + [self.tokenizer.eos_token_id]
-        )
-        pad_id = self.tokenizer.pad_token_id or 0
-        tokens = tokens + [pad_id] * (self.max_length - len(tokens))
-        input_ids = torch.tensor(tokens, dtype=torch.long)
-        labels = input_ids.clone()
-        labels[input_ids == pad_id] = -100
-        return input_ids, labels
+        return _tokenize_record(record, self.tokenizer, self.max_length)
 
 
 def _media_value(value):
@@ -505,10 +490,11 @@ def _tokenize_record(record, tokenizer, max_length):
     tok = tokenizer(text, add_special_tokens=False, max_length=max_length - 2, truncation=True)
     tokens = [tokenizer.bos_token_id] + tok.input_ids + [tokenizer.eos_token_id]
     pad_id = tokenizer.pad_token_id or 0
+    n = len(tokens)
     tokens = tokens + [pad_id] * (max_length - len(tokens))
     ids = torch.tensor(tokens, dtype=torch.long)
     labels = ids.clone()
-    labels[ids == pad_id] = -100
+    labels[n:] = -100
     return ids, labels
 
 
@@ -654,7 +640,7 @@ class StreamingSFTDataset(_StreamingJSONLBase):
                     if input_ids[end:end + ne] == self.eos_id:
                         break
                     end += 1
-                for j in range(start, min(end + ne, self.max_length)):
+                for j in range(start, min(end + ne, len(input_ids))):
                     labels[j] = input_ids[j]
                 i = end + ne if end < len(input_ids) else len(input_ids)
             else:
@@ -662,19 +648,25 @@ class StreamingSFTDataset(_StreamingJSONLBase):
         return labels
 
     def __getitem__(self, index):
+        from chronos.data.shards import supervised_window_start
+
         record = self._read_record(index)
-        convs = record.get("conversations")
+        convs = record.get("conversations") or record.get("messages")
         if not convs:
-            # Graceful fall-through for mixed corpora — treat as pretrain.
-            text = _extract_text(record)
-            ids = self.tokenizer(text, truncation=True,
-                                 max_length=self.max_length).input_ids
-        else:
-            prompt = self._build_prompt(convs)
-            ids = self.tokenizer(prompt).input_ids[:self.max_length]
-        pad_id = self.tokenizer.pad_token_id or 0
-        ids = ids + [pad_id] * (self.max_length - len(ids))
+            return _tokenize_record(record, self.tokenizer, self.max_length)
+        prompt = self._build_prompt(convs)
+        ids = self.tokenizer(prompt).input_ids
         labels = self._label_mask(ids)
+        first = next((i for i in range(1, len(labels)) if labels[i] != -100), None)
+        if first is None:
+            raise ValueError(f"SFT record {index} has no predictable assistant tokens; check roles and chat template")
+        start = supervised_window_start(len(ids), first, self.max_length)
+        ids = ids[start:start + self.max_length]
+        labels = labels[start:start + self.max_length]
+        pad_id = self.tokenizer.pad_token_id or 0
+        padding = self.max_length - len(ids)
+        ids += [pad_id] * padding
+        labels += [-100] * padding
         return (
             torch.tensor(ids, dtype=torch.long),
             torch.tensor(labels, dtype=torch.long),

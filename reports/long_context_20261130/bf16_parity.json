@@ -1,0 +1,12 @@
+{
+  "record": 0,
+  "source_tokens": 8724,
+  "positions": 64,
+  "torch_device": "mps",
+  "mlx_device": "gpu",
+  "precision": "bfloat16 trunk, float32 LM head",
+  "torch_ce": 4.262429237365723,
+  "mlx_ce": 4.257861614227295,
+  "mean_cosine": 0.9999700784683228,
+  "agreeing_greedy": 64
+}

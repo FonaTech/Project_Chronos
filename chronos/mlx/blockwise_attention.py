@@ -52,6 +52,14 @@ def _attend_block(q, k, v, mask, scale):
 _attend_block_ckpt = mx.checkpoint(_attend_block)
 
 
+def _key_segments(segments, length):
+    if segments is None:
+        return None
+    if segments.shape[-1] < length:
+        raise ValueError("document ids must cover all cached keys and new queries")
+    return mx.stop_gradient(segments[:, -length:])
+
+
 def blockwise_attention(q, k, v, *, scale, window=None, block=1024, segments=None, past=0, checkpoint=True):
     """Causal (optionally windowed / document-masked) attention in query blocks.
 
@@ -61,7 +69,7 @@ def blockwise_attention(q, k, v, *, scale, window=None, block=1024, segments=Non
     S, T = q.shape[2], k.shape[2]
     block = max(1, int(block))
     run = _attend_block_ckpt if checkpoint else _attend_block
-    seg = None if segments is None else mx.stop_gradient(segments)
+    seg = _key_segments(segments, T)
     outs = []
     prev = None
     for start in range(0, S, block):
@@ -108,7 +116,7 @@ def blockwise_mla_attention(q, c_kv, k_rope, w_k, w_v, *, scale, block=1024, seg
     equal up to summation order.  Returns ``[B, nH, S, d]``."""
     S, T = q.shape[2], c_kv.shape[1]
     block = max(1, int(block))
-    seg = None if segments is None else mx.stop_gradient(segments)
+    seg = _key_segments(segments, T)
     outs, prev = [], None
     for start in range(0, S, block):
         end = min(S, start + block)
