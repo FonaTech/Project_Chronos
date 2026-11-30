@@ -41,6 +41,7 @@ flowchart TD
 | [RESIDENCY.md](RESIDENCY.md) | Which eviction policies and counters describe the runtime? |
 | [SPEC_DECODE.md](SPEC_DECODE.md) | What makes draft/verify sampling correct, and what costs can prevent a speedup? |
 | [LONG_CONTEXT.md](LONG_CONTEXT.md) | How do chunked loss, blockwise attention and recomputation change memory? |
+| [PACKED_RECOMPUTE_DIAGNOSTIC.md](PACKED_RECOMPUTE_DIAGNOSTIC.md) | How does the packed-document gradient fix affect retrieval over 10,000 updates? |
 | [REPRODUCIBILITY.md](REPRODUCIBILITY.md) | What evidence and controls are required for a performance or quality claim? |
 | [vllm_integration.md](vllm_integration.md) | Which serving interfaces are implemented, and what is an integration scaffold? |
 | [READING_GUIDE_ZH.md](READING_GUIDE_ZH.md) | 中文阅读路线、核心机制与符号导引。 |
