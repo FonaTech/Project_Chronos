@@ -17,7 +17,7 @@ RUNS = (
     ("v0.3.5", "0.3.5 · on", "#A14438", "o", "--"),
     ("v0.3.5-control", "0.3.5 · off", "#3F754D", "^", "-."),
     ("v0.3.6", "0.3.6 · on", "#126694", "s", "-"),
-    ("v0.3.6-control-repeat", "0.3.6 · off", "#74508A", "D", ":"),
+    ("v0.3.6-control", "0.3.6 · off", "#74508A", "D", ":"),
 )
 PANELS = (
     ("a  Held-out retrieval", "Correct answers (%)",
