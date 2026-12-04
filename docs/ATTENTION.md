@@ -56,7 +56,7 @@ RMSNorm denotes root mean square normalization. The projections for a query head
 $$
 \begin{aligned}
 q^C_{t,h}&=N_Q^C(W_{QC,h}z_t)\inℝ^{d_n},\\
-q^R_{t,h}&=\mathrm{RoPE}_t\left(N_Q^R(W_{QR,h}z_t)\right)\inℝ^{d_r},\\
+q^R_{t,h}&=\mathrm{RoPE}_t(N_Q^R(W_{QR,h}z_t))\inℝ^{d_r},\\
 k^C_{s,m}&=W_{KC,m}c_s\inℝ^{d_n},\\
 k^R_{s,m}&=\mathrm{RoPE}_s(W_{KR,m}c_s)\inℝ^{d_r},\\
 v_{s,m}&=W_{V,m}c_s\inℝ^{d_h}.

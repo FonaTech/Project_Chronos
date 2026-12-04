@@ -119,11 +119,11 @@ The Torch selected-row path and supported MLX grouped sparse path reduce routed 
 The implemented contracted step is indexed by recurrent group and iteration. It is not a single interpolation applied after the whole recurrent stack.
 
 $$
-\begin{aligned}
-h^{\ast}&=h+e_r+u_g,\\
-\Phi_{r,g}(h)&=h\\
-&\quad+\alpha_g\left[F_{P+g}(h^{\ast};𝒦_g^{(0)})-h\right].
-\end{aligned}
+\begin{gathered}
+h^{\ast}=h+e_r+u_g,\\
+\Phi_{r,g}(h)=h\\
++\alpha_g\left[F_{P+g}(h^{\ast};𝒦_g^{(0)})-h\right].
+\end{gathered}
 $$
 
 <p align="right">(K.5)</p>

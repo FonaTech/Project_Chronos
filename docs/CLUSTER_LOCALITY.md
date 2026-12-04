@@ -47,8 +47,11 @@ where $V$ indexes the collected dispatches, including repeated calls of recurren
 For an equal-length window $w$ with $n_w$ tokens,
 
 $$
- p(c\mid w)=\frac{1}{n_wV}
-   \sum_{t\in w}\sum_{v=1}^{V}\sum_{e=1}^{E}Q_{t,v,e}M_{e,c}.
+\begin{gathered}
+p(c\mid w)=\frac{1}{n_wV}
+   \\
+\sum_{t\in w}\sum_{v=1}^{V}\sum_{e=1}^{E}Q_{t,v,e}M_{e,c}.
+\end{gathered}
 $$
 
 The dispatch average matters: locality is encouraged across tokens and collected layer/iteration calls, not only inside one token's selected set. [Window pooling](../chronos/model/temporal_loss.py#L70).

@@ -16,8 +16,10 @@ Let $d_\ell$ be the latent dimension and $d_r$ the RoPE head dimension.
 
 $$
 \begin{aligned}
-c^{KV}_t &= W_{DKV}\thinspace x_t \in ℝ^{d_\ell}, & \text{cached}\\
-c^{Q}_t  &= W_{DQ}\thinspace x_t  \in ℝ^{d_\ell}, & \text{per step} \\
+c^{KV}_t &= W_{DKV}\thinspace x_t \in ℝ^{d_\ell},\\
+&\text{cached}\\
+c^{Q}_t  &= W_{DQ}\thinspace x_t  \in ℝ^{d_\ell},\\
+&\text{per step} \\
 k^C_t    &= W_{UK} c^{KV}_t \in ℝ^{H \cdot d_h}, \\
 v_t      &= W_{UV} c^{KV}_t \in ℝ^{H \cdot d_h}, \\
 q^C_t    &= W_{UQ} c^{Q}_t  \in ℝ^{H \cdot d_h}, \\

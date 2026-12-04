@@ -235,7 +235,7 @@ For more than one cluster, the implemented window objective is
 
 $$
 \begin{gathered}
-ℒ_{\mathrm{cluster}}
+ℒ_{\mathrm{cluster}}\\
 =1-\frac{H(\overline p)-\mathrm{mean}_wH(p_w)}{\log N_c},\\
 \overline p=\mathrm{mean}_wp_w.
 \end{gathered}
@@ -301,9 +301,10 @@ $$
 \begin{gathered}
 w_j=\begin{cases}
 0,&j\lt j_{\min},\\
-1-c_{j-1},&\begin{gathered}\text{threshold crossed}\\
-\text{or final}\\
-\text{executed iteration}\end{gathered},\\
+1-c_{j-1},&\begin{gathered}\text{threshold}\\
+\text{crossed or final}\\
+\text{executed}\\
+\text{iteration}\end{gathered},\\
 a_j,&\text{otherwise}.
 \end{cases}\\
 \overline h=\sum_jw_jh^{(j)},\\

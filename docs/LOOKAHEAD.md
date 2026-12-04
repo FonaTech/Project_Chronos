@@ -128,7 +128,8 @@ When predictions lack a group axis, teacher probabilities are averaged across ph
 Input detachment is a different decision:
 
 ```math
- h_{\mathrm{LA}}=\begin{cases}\mathrm{sg}(h),&\text{input detach enabled},\\h,&\text{otherwise}.\end{cases}
+h_{\mathrm{LA}}=\begin{cases}\mathrm{sg}(h),&\begin{gathered}\text{input detach}
+\\ \text{enabled}\end{gathered},\\h,&\text{otherwise}.\end{cases}
 ```
 
 `lookahead_input_detach` defaults to false. MLX applies the switch at the head call. In the reviewed Torch call sites, the flag is not consulted: changing it alone does not create a stopped-gradient input there. This is an implementation-parity boundary, not a feature that documentation can assume works identically. [Config](../chronos/model/config.py#L166), [MLX switch](../chronos/mlx/model.py#L269), [Torch call](../chronos/model/model_chronos.py#L492).
@@ -156,15 +157,20 @@ flowchart TD
 For valid future offset $\delta$, align prediction at $t$ with routing at $t+\delta$:
 
 $$
- \ell_{b,t,g}^{(\delta)}
- =-\sum_e\mathrm{sg}(P_{b,t+\delta,g,e})\log Q_{b,t,\delta,g,e}.
+\begin{gathered}
+\ell_{b,t,g}^{(\delta)}
+ =-\sum_e\mathrm{sg}(P_{b,t+\delta,g,e})\\
+\log Q_{b,t,\delta,g,e}.
+\end{gathered}
 $$
 
 The loss averages valid token/group examples within each offset, then averages available offsets:
 
 ```math
- L_{\mathrm{LA}}=\frac1{|𝒟|}\sum_{\delta\in𝒟}
-            \mathrm{mean}_{b,t,g:\,t+\delta\lt T}\ell_{b,t,g}^{(\delta)}.
+\begin{gathered}
+L_{\mathrm{LA}}=\frac1{|𝒟|}\sum_{\delta\in𝒟}
+\\ \mathrm{mean}_{b,t,g:\,t+\delta\lt T}\ell_{b,t,g}^{(\delta)}.
+\end{gathered}
 ```
 
 Offsets with no valid pair are skipped. Expanding cross-entropy gives
