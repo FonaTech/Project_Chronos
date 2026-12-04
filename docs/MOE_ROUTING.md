@@ -13,14 +13,17 @@ The implementation reference is [`ChronosMOEFeedForward`](../chronos/model/moe_c
 Let $B$ be batch size, $T$ sequence length, $d$ hidden width, $E$ routed-expert count, $k$ selected-expert count, $S$ shared-expert count and $d_e$ expert intermediate width. Here $S\equiv S_s$ is a local abbreviation for the global shared-expert count. The normalized MLP input is
 
 $$
-X\in\mathbb R^{B\times T\times d},\qquad N=BT.
+X\inℝ^{B\times T\times d},\qquad N=BT.
 $$
 
-The code flattens the first two axes to $X_f\in\mathbb R^{N\times d}$. For one column-vector input $h\in\mathbb R^d$,
+The code flattens the first two axes to $X_f\inℝ^{N\times d}$. For one column-vector input $h\inℝ^d$,
 
 $$
-z=W_rh,\quad W_r\in\mathbb R^{E\times d},\qquad
- g_i=\frac{\exp z_i}{\sum_{j=1}^{E}\exp z_j}.
+\begin{gathered}
+z=W_rh,\\
+W_r\inℝ^{E\times d},\\
+g_i=\frac{\exp z_i}{\sum_{j=1}^{E}\exp z_j}.
+\end{gathered}
 $$
 
 The router linear layer has **no bias**. Both Torch and MLX cast the router scores to FP32 before softmax; this is a numerical policy, not evidence of a measured latency benefit. Torch uses `torch.topk`; MLX uses `argpartition` and gathers the selected scores. The separate sorting of dispatch rows groups tokens by expert; it should not be confused with the top-k selection algorithm. [Torch selection](../chronos/model/moe_chronos.py#L143), [MLX selection](../chronos/mlx/moe.py#L246).
@@ -28,8 +31,10 @@ The router linear layer has **no bias**. Both Torch and MLX cast the router scor
 Write $I(h)=\mathrm{TopK}(g,k)$. If `norm_topk_prob=True`,
 
 $$
- a_i=\frac{g_i}{\sum_{j\in I}g_j+\epsilon},\quad i\in I,
- \qquad \sum_{i\in I}a_i\simeq1.
+\begin{gathered}
+a_i=\frac{g_i}{\sum_{j\in I}g_j+\epsilon},\quad i\in I,\\
+\sum_{i\in I}a_i\simeq1.
+\end{gathered}
 $$
 
 If this flag is false, $a_i=g_i$ and the selected mass need not equal one. The flag is therefore part of the mathematical definition, not only a numerical convenience.
@@ -57,14 +62,16 @@ $$
                  \odot W_{u,i}h\right],
 $$
 
-where $W_g,W_u\in\mathbb R^{d_e\times d}$ and $W_d\in\mathbb R^{d\times d_e}$. All three projections are bias-free. A different configured activation changes the gated FFN activation; it is not necessarily SwiGLU. [Native expert](../chronos/model/kernel.py#L216).
+where $W_g,W_u\inℝ^{d_e\times d}$ and $W_d\inℝ^{d\times d_e}$. All three projections are bias-free. A different configured activation changes the gated FFN activation; it is not necessarily SwiGLU. [Native expert](../chronos/model/kernel.py#L216).
 
 The normal full-resident output is
 
 $$
- r(h)=\sum_{i\in I(h)}a_iE_i(h),\qquad
- s(h)=\frac1S\sum_{j=1}^{S}S_j(h),\qquad
- y(h)=r(h)+s(h).
+\begin{gathered}
+r(h)=\sum_{i\in I(h)}a_iE_i(h),\\
+s(h)=\frac1S\sum_{j=1}^{S}S_j(h),\\
+y(h)=r(h)+s(h).
+\end{gathered}
 $$
 
 The implementation takes the **mean** of shared experts, not their sum. This branch runs during normal training and full-resident inference as well as during offloaded inference. When no shared expert is configured, the corresponding contribution is omitted. [Shared mean and standard path](../chronos/model/moe_chronos.py#L122).
@@ -88,16 +95,19 @@ Top-k indices are discrete; Chronos does not apply a straight-through estimator 
 Selected-score normalization has an important consequence. Ignoring the small denominator safeguard,
 
 ```math
- a_i=\frac{e^{z_i}}{\sum_{j\in I}e^{z_j}},\qquad
- \frac{\partial r}{\partial z_j}
- =\begin{cases}a_j(E_j-r),&j\in I,\\0,&j\notin I.\end{cases}
+\begin{gathered}
+a_i=\frac{e^{z_i}}{\sum_{j\in I}e^{z_j}},
+\\ \frac{\partial r}{\partial z_j}
+ =\begin{cases}a_j(E_j-r),&j\in I,
+\\ 0,&j\notin I.\end{cases}
+\end{gathered}
 ```
 
 The full-softmax denominator cancels. Without selected-score normalization,
 
 $$
  \frac{\partial r}{\partial z_j}
- =g_j\left[\mathbf 1_{j\in I}E_j-r\right],
+ =g_j\left[𝟏_{j\in I}E_j-r\right],
 $$
 
 so even an unselected **router logit** can have a task gradient through the denominator. This does not mean the corresponding unselected expert network ran. The distinction is between expert parameters, router parameters and discrete IDs.
@@ -119,9 +129,11 @@ flowchart TD
 For $N$ token rows in one dispatch, define
 
 ```math
- f_i=\frac1N\sum_{n=1}^{N}\mathbf1\{i\in I_n\},\qquad
- P_i=\frac1N\sum_{n=1}^{N}g_{n,i},\qquad
- L_{\mathrm{bal}}=E\sum_{i=1}^{E}f_iP_i.
+\begin{gathered}
+f_i=\frac1N\sum_{n=1}^{N}𝟏\{i\in I_n\},
+\\ P_i=\frac1N\sum_{n=1}^{N}g_{n,i},
+\\ L_{\mathrm{bal}}=E\sum_{i=1}^{E}f_iP_i.
+\end{gathered}
 ```
 
 Here $\sum_i f_i=k$, while $\sum_iP_i=1$. Uniform selection and uniform importance therefore give $L_{\mathrm{bal}}=k$, **not one**, under this normalization. This reference value is not a general lower-bound theorem. The Torch implementation averages one-hot selections over token rows, retains the selected-position axis and sums that axis in the loss. [Dispatch loss](../chronos/model/moe_chronos.py#L238), [MLX counterpart](../chronos/mlx/training/trainer.py#L420).
@@ -131,17 +143,18 @@ Repeated calls of one recurrent MoE average their raw balance terms. The Torch t
 The implemented regularized objective is usefully written as a sum of **conditional** terms:
 
 $$
-\begin{aligned}
- L={}&L_{\mathrm{LM}}+\lambda_{\mathrm{bal}}L_{\mathrm{bal}}
- +\lambda_{\mathrm{temp}}L_{\mathrm{temp}}
- +\lambda_{\mathrm{rloc}}L_{\mathrm{rloc}}
- +\lambda_{\mathrm{cl}}L_{\mathrm{cl}}\\
- &+\lambda_{\mathrm{iter}}L_{\mathrm{iter}}
- +\lambda_{\mathrm{LA}}L_{\mathrm{LA}}
- +\lambda_{\mathrm{hit}}L_{\mathrm{hit}}
- +\lambda_{\mathrm{union}}L_{\mathrm{union}}
- +\text{configured recurrent/alignment terms}.
-\end{aligned}
+\begin{gathered}
+L=L_{\mathrm{LM}}+\lambda_{\mathrm{bal}}L_{\mathrm{bal}}\\
++\lambda_{\mathrm{temp}}L_{\mathrm{temp}}
++\lambda_{\mathrm{rloc}}L_{\mathrm{rloc}}\\
++\lambda_{\mathrm{cl}}L_{\mathrm{cl}}
++\lambda_{\mathrm{iter}}L_{\mathrm{iter}}\\
++\lambda_{\mathrm{LA}}L_{\mathrm{LA}}
++\lambda_{\mathrm{hit}}L_{\mathrm{hit}}\\
++\lambda_{\mathrm{union}}L_{\mathrm{union}}\\
++\begin{gathered}\text{configured recurrent/}\\
+\text{alignment terms}\end{gathered}.
+\end{gathered}
 $$
 
 A term contributes only when its coefficient is positive and the required tensors exist. The table lists the implemented objectives and configuration fields. [Torch assembly](../chronos/trainer/loss_mixin.py#L218), [MLX assembly](../chronos/mlx/training/trainer.py#L729).
@@ -176,14 +189,19 @@ These meanings are enforced by [configuration validation](../chronos/model/confi
 Let $`A_i\in\{0,1\}`$ indicate whether the selected expert can actually execute now. In a fallback-capable path, define
 
 $$
- \widetilde E_i(h)=A_iE_i(h)+(1-A_i)s(h),\qquad
- y_{\mathrm{fallback}}=s(h)+\sum_{i\in I}a_i\widetilde E_i(h).
+\begin{gathered}
+\widetilde E_i(h)=A_iE_i(h)+(1-A_i)s(h),\\
+y_{\mathrm{fallback}}=s(h)+\sum_{i\in I}a_i\widetilde E_i(h).
+\end{gathered}
 $$
 
 Writing $m=\sum_{i\in I}(1-A_i)a_i$ gives
 
 $$
- y_{\mathrm{fallback}}=(1+m)s(h)+\sum_{i\in I:A_i=1}a_iE_i(h).
+\begin{gathered}
+y_{\mathrm{fallback}}=(1+m)s(h)\\
++\sum_{i\in I:A_i=1}a_iE_i(h).
+\end{gathered}
 $$
 
 The shared residual is not removed when it also substitutes for missing routed mass. Training-time miss simulation, controlled by `fallback_mask_prob`, exposes the model to this form. Strict `sync_on_demand` instead loads the exact expert or raises on failure. Expert computation follows the model/store dtype; it is not unconditionally forced to bf16. [Fallback implementation](../chronos/model/moe_chronos.py#L311).
@@ -207,15 +225,19 @@ flowchart TD
 The output perturbation relative to exact routed computation is
 
 ```math
- y_{\mathrm{fallback}}-y_{\mathrm{exact}}
- =\sum_{i\in I:A_i=0}a_i\,[s(h)-E_i(h)].
+\begin{gathered}
+y_{\mathrm{fallback}}-y_{\mathrm{exact}}
+\\ =\sum_{i\in I:A_i=0}a_i\,[s(h)-E_i(h)].
+\end{gathered}
 ```
 
 Consequently,
 
 ```math
- \|y_{\mathrm{fallback}}-y_{\mathrm{exact}}\|
- \le\sum_{i\in I:A_i=0}a_i\|s(h)-E_i(h)\|.
+\begin{gathered}
+\|y_{\mathrm{fallback}}-y_{\mathrm{exact}}\|
+\\ \le\sum_{i\in I:A_i=0}a_i\|s(h)-E_i(h)\|.
+\end{gathered}
 ```
 
 This algebraic inequality is useful for interpreting missing routing mass. It is **not a numerical quality guarantee**: no bound on the expert discrepancies is established here. A wrong prefetch can therefore affect output quality under fallback, even though the lookahead head is not directly added to logits.

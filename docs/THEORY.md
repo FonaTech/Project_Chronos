@@ -6,39 +6,45 @@ The operator definitions below follow the Chronos implementation. [KERNEL_ARCHIT
 
 ## 1. State, blocks and two kinds of residual
 
-Use $h\in\mathbb R^{B\times T\times d}$ for hidden states. The physical layer index is $\ell$. The recurrent group is $`g\in\{0,\ldots,G-1\}`$ and the repeat index is $`r\in\{0,\ldots,R-1\}`$. Prelude, recurrent and coda blocks occupy $P$, $G$ and $C$ physical positions.
+Use $h\inℝ^{B\times T\times d}$ for hidden states. The physical layer index is $\ell$. The recurrent group is $`g\in\{0,\ldots,G-1\}`$ and the repeat index is $`r\in\{0,\ldots,R-1\}`$. Prelude, recurrent and coda blocks occupy $P$, $G$ and $C$ physical positions.
 
 A full pre-normalization block is the map $F_\ell$, not merely its residual increment:
 
 $$
 \begin{aligned}
-a &= h + A_\ell\left(N_{\ell,1}(h);\mathcal K_\ell\right),\\
-F_\ell(h;\mathcal K_\ell)
+a &= h + A_\ell\left(N_{\ell,1}(h);𝒦_\ell\right),\\
+F_\ell(h;𝒦_\ell)
   &=a+M_\ell\left(N_{\ell,2}(a)\right).
 \end{aligned}
-\tag{T1}
 $$
 
-Here $A_\ell$ is attention, $M_\ell$ is a dense feed-forward network or mixture of experts (MoE), and $N$ is root mean square normalization (RMSNorm). The key–value state is denoted $\mathcal K_\ell$. Both residual additions are inside $F_\ell$. The implementation is [ChronosBlock.forward](../chronos/model/model_chronos.py#L83).
+<p align="right">(T1)</p>
+
+Here $A_\ell$ is attention, $M_\ell$ is a dense feed-forward network or mixture of experts (MoE), and $N$ is root mean square normalization (RMSNorm). The key–value state is denoted $𝒦_\ell$. Both residual additions are inside $F_\ell$. The implementation is [ChronosBlock.forward](../chronos/model/model_chronos.py#L83).
 
 The recurrent controller first adds learned depth and group embeddings:
 
 $$
 \widetilde h_{r,g}=h_{r,g}+e_r+u_g.
-\tag{T2}
 $$
+
+<p align="right">(T2)</p>
 
 It then applies a separate outer update:
 
 $$
+\begin{gathered}
 \Phi_{r,g}(h)
-=h+\alpha_g\left[F_{P+g}(h+e_r+u_g;\mathcal K_g)-h\right].
-\tag{T3}
+=h\\
++\alpha_g\left[F_{P+g}(h+e_r+u_g;𝒦_g)-h\right].
+\end{gathered}
 $$
+
+<p align="right">(T3)</p>
 
 The subtraction uses the **unconditioned** state $h$. This distinction follows [condition and contract](../chronos/model/recurrent.py#L136) and [run_layer](../chronos/model/model_chronos.py#L282). Replacing the subtracted state with $h+e_r+u_g$ changes the implemented model.
 
-Equation T1 describes an attention-bearing call. Under `first_only`, later repeats use $F_\ell^{\mathrm{skip}}(x)=x+M_\ell(N_{\ell,2}(x))$ instead. Under `shared_first`, $\mathcal K_g$ is the first repeat's writer view; readers form fresh queries. Under `per_iteration`, the context is repeat-specific. The cache policy is therefore part of the transition definition.
+Equation T1 describes an attention-bearing call. Under `first_only`, later repeats use $F_\ell^{\mathrm{skip}}(x)=x+M_\ell(N_{\ell,2}(x))$ instead. Under `shared_first`, $𝒦_g$ is the first repeat's writer view; readers form fresh queries. Under `per_iteration`, the context is repeat-specific. The cache policy is therefore part of the transition definition.
 
 ```mermaid
 flowchart TB
@@ -60,21 +66,23 @@ For $R=1$, the backbone uses its ordinary physical-layer path. It bypasses recur
 
 ### 2.1 A conditional autonomous reduction
 
-Freeze the cache/context and the conditioning embeddings at $e,u$. Define the conditioned map $\overline F(h)=F(h+e+u;\mathcal K)$ and its residual field $v(h)=\overline F(h)-h$. Equation T3 then reduces to
+Freeze the cache/context and the conditioning embeddings at $e,u$. Define the conditioned map $\overline F(h)=F(h+e+u;𝒦)$ and its residual field $v(h)=\overline F(h)-h$. Equation T3 then reduces to
 
 ```math
 h_{r+1}=h_r+\alpha\,v(h_r).
-\tag{T4}
 ```
+
+<p align="right">(T4)</p>
 
 This is the forward Euler form for
 
 $$
 \frac{dh}{d\tau}=v(h),\qquad \tau_r=r\alpha.
-\tag{T5}
 $$
 
-At fixed $\overline F$ and constant $\alpha$, the formal horizon is $\mathcal H=R\alpha$. Choosing $\alpha=\mathcal H/R$ reduces the discretization step while keeping that horizon fixed. This is an algebraic interpretation under stated assumptions. A numerical convergence theorem would also require regularity, a controlled family of discretizations and an error analysis.
+<p align="right">(T5)</p>
+
+At fixed $\overline F$ and constant $\alpha$, the formal horizon is $ℋ=R\alpha$. Choosing $\alpha=ℋ/R$ reduces the discretization step while keeping that horizon fixed. This is an algebraic interpretation under stated assumptions. A numerical convergence theorem would also require regularity, a controlled family of discretizations and an error analysis.
 
 The implemented map depends on $e_r$, the group, cached context and sometimes routing policy. Training may also use dropout. These features prevent an unconditional claim that every trained depth executes a finer discretization of one autonomous ordinary differential equation (ODE). A more faithful abstraction is a composition of conditioned discrete maps.
 
@@ -82,8 +90,9 @@ The helper [recommended_dt_init](../chronos/model/recurrent.py#L17) returns
 
 $$
 \alpha_0(R)=\min\left(0.5,\frac{2}{R}\right).
-\tag{T6}
 $$
+
+<p align="right">(T6)</p>
 
 This gives an initial formal horizon of $2$ only when the cap is inactive. It is a planner heuristic, not a fitted optimum or a global convergence guarantee. The constructor, a newly generated recipe and a stored checkpoint can resolve different values; see [LOOP_DEPTH.md](LOOP_DEPTH.md).
 
@@ -92,13 +101,15 @@ This gives an initial formal horizon of $2$ only when the cap is inactive. It is
 In this subsection, $F$ denotes the frozen conditioned full-block map $\overline F$ above. Suppose it is $L_F$-Lipschitz in a selected norm. For $0\le\alpha\le1$, the relaxed map $\Phi=(1-\alpha)I+\alpha F$ satisfies
 
 $$
-\begin{aligned}
-\lVert\Phi(x)-\Phi(y)\rVert
-&\le(1-\alpha)\lVert x-y\rVert+\alpha\lVert F(x)-F(y)\rVert\\
-&\le\left[(1-\alpha)+\alpha L_F\right]\lVert x-y\rVert.
-\end{aligned}
-\tag{T7}
+\begin{gathered}
+\lVert\Phi(x)-\Phi(y)\rVert\\
+\le(1-\alpha)\lVert x-y\rVert\\
+\quad+\alpha\lVert F(x)-F(y)\rVert\\
+\le\left[(1-\alpha)+\alpha L_F\right]\lVert x-y\rVert.
+\end{gathered}
 $$
+
+<p align="right">(T7)</p>
 
 If $L_F<1$, this bound gives a contraction for positive $\alpha$. If $L_F>1$, reducing $\alpha$ does not make this bound less than one. The implementation does not enforce $L_F<1$.
 
@@ -106,22 +117,25 @@ A local linearization gives a different, weaker diagnostic. At a fixed point, wi
 
 $$
 J_\Phi=(1-\alpha)I+\alpha J_F.
-\tag{T8}
 $$
+
+<p align="right">(T8)</p>
 
 For an eigenvalue $\mu$ of $J_F$, local linear stability requires
 
 $$
 |1+\alpha(\mu-1)|<1.
-\tag{T9}
 $$
+
+<p align="right">(T9)</p>
 
 For $\mu\ne1$, this requires $\mathrm{Re}\mu<1$ and
 
 $$
 0<\alpha<\frac{2(1-\mathrm{Re}\mu)}{|\mu-1|^2}.
-\tag{T10}
 $$
+
+<p align="right">(T10)</p>
 
 These conditions analyze a frozen differentiable map. Sparse routing can change active sets, and changing $e_r$ changes the map across repeats. Local spectral stability also does not exclude transient amplification in a non-normal system.
 
@@ -132,13 +146,16 @@ The quantity named `contraction` in [recurrent_auxiliary_state](../chronos/model
 With a raw learned parameter $\theta_g$, the sigmoid option is
 
 $$
+\begin{gathered}
 \alpha_g=\alpha_{\min}+
-(\alpha_{\max}-\alpha_{\min})\sigma(\theta_g),
-\quad
+(\alpha_{\max}-\alpha_{\min})\sigma(\theta_g),\\
 \frac{\partial\alpha_g}{\partial\theta_g}
-=(\alpha_{\max}-\alpha_{\min})\sigma(\theta_g)[1-\sigma(\theta_g)].
-\tag{T11}
+=(\alpha_{\max}-\alpha_{\min})\sigma(\theta_g)\\
+[1-\sigma(\theta_g)].
+\end{gathered}
 $$
+
+<p align="right">(T11)</p>
 
 The derivative is positive for finite $\theta_g$ in real arithmetic. It can become very small near saturation, and finite precision can round it to zero. This removes the explicit dead region of a hard clamp; it does not eliminate vanishing gradients.
 
@@ -153,8 +170,9 @@ $$
 h_{\mathrm{block}}&=(\Phi_B\circ\Phi_A)\circ(\Phi_B\circ\Phi_A)(h_0),\\
 h_{\mathrm{layer}}&=\Phi_B\circ\Phi_B\circ\Phi_A\circ\Phi_A(h_0).
 \end{aligned}
-\tag{T12}
 $$
+
+<p align="right">(T12)</p>
 
 Each physical map appears equally often. Equality still requires additional structure, such as commuting maps. Reusing the same weights does not make the compositions interchangeable.
 
@@ -177,25 +195,31 @@ For smooth vector fields $a,b$ and small $\epsilon$, write $\Phi_A(h)=h+\epsilon
 $$
 \begin{aligned}
 \Phi_B(\Phi_A(h))
-&=h+\epsilon(a+b)+\epsilon^2J_ba+O(\epsilon^3),\\
+&=h+\epsilon(a+b)\\
+&\quad+\epsilon^2J_ba+O(\epsilon^3),\\
 \Phi_A(\Phi_B(h))
-&=h+\epsilon(a+b)+\epsilon^2J_ab+O(\epsilon^3).
+&=h+\epsilon(a+b)\\
+&\quad+\epsilon^2J_ab+O(\epsilon^3).
 \end{aligned}
-\tag{T13}
 $$
+
+<p align="right">(T13)</p>
 
 Their leading difference is $\epsilon^2(J_ba-J_ab)$. This explains why order can matter. It does not establish that one order improves language-model quality. The experiment needed to establish that claim is described in [LOOP_DEPTH.md](LOOP_DEPTH.md).
 
 ## 4. Sparse experts and routing-locality objectives
 
-For a normalized MLP input $z$, the router computes $p(z)=\mathrm{softmax}(W_gz)$ in FP32. Let $\mathcal I_k(z)$ be the selected expert IDs. If `norm_topk_prob=True`,
+For a normalized MLP input $z$, the router computes $p(z)=\mathrm{softmax}(W_gz)$ in FP32. Let $ℐ_k(z)$ be the selected expert IDs. If `norm_topk_prob=True`,
 
 $$
-\widehat p_i(z)=\frac{p_i(z)}{\sum_{j\in\mathcal I_k(z)}p_j(z)},\qquad
-M(z)=\sum_{i\in\mathcal I_k(z)}\widehat p_i(z)E_i(z)
+\begin{gathered}
+\widehat p_i(z)=\frac{p_i(z)}{\sum_{j\inℐ_k(z)}p_j(z)},\\
+M(z)=\sum_{i\inℐ_k(z)}\widehat p_i(z)E_i(z)\\
 +\frac1{S_s}\sum_{s=1}^{S_s}E_s^{\mathrm{shared}}(z).
-\tag{T14}
+\end{gathered}
 $$
+
+<p align="right">(T14)</p>
 
 Equation T14 assumes $S_s>0$; omit the shared branch when no shared experts are configured. When top-k normalization is disabled, selected probabilities retain their original softmax mass. The shared branch is an **average** and runs independently of routed selection. Cache-miss substitution is an additional runtime policy. Its formula and quality boundary are covered in [MOE_ROUTING.md](MOE_ROUTING.md) and [LAZY_EXPERTS.md](LAZY_EXPERTS.md). Code: [router and top-k weights](../chronos/model/moe_chronos.py#L143), [shared average](../chronos/model/moe_chronos.py#L122).
 
@@ -203,17 +227,21 @@ Let $A_{ic}$ be the fixed expert-to-cluster membership matrix. Aggregate routing
 
 $$
 p_w(c)=\mathrm{mean}_{(b,t,v)\in w}\sum_i p_{b,t,v,i}A_{ic}.
-\tag{T15}
 $$
+
+<p align="right">(T15)</p>
 
 For more than one cluster, the implemented window objective is
 
 $$
-\mathcal L_{\mathrm{cluster}}
-=1-\frac{H(\overline p)-\mathrm{mean}_wH(p_w)}{\log N_c},
-\qquad \overline p=\mathrm{mean}_wp_w.
-\tag{T16}
+\begin{gathered}
+ℒ_{\mathrm{cluster}}
+=1-\frac{H(\overline p)-\mathrm{mean}_wH(p_w)}{\log N_c},\\
+\overline p=\mathrm{mean}_wp_w.
+\end{gathered}
 $$
+
+<p align="right">(T16)</p>
 
 Low within-window entropy concentrates a stream. High marginal entropy preserves diversity across streams. The segment variant weights document segments by valid-token count. These are [normalized mutual-information objectives](../chronos/model/temporal_loss.py#L106), not a rolling dot-product loss.
 
@@ -238,22 +266,26 @@ The lookahead horizon indexes **future token positions**. It does not index futu
 
 $$
 Q\in[0,1]^{B\times T\times(K+1)\times G\times E}.
-\tag{T17}
 $$
+
+<p align="right">(T17)</p>
 
 Index zero is the current-token prediction. Indices $j=1,\ldots,K$ predict expert distributions at $t+j$. The legacy group-agnostic form omits $G$. Both are implemented by [LookaheadRouter](../chronos/model/lookahead_router.py#L22).
 
 For a detached teacher distribution $P$, the basic supervision is soft-target cross-entropy:
 
 $$
-\mathcal L_{\mathrm{LA}}
-=\mathrm{mean}_{j\in\mathcal J}
-\left[-\mathrm{mean}_{b,t,g}
-\sum_iP_{b,t+j,g,i}\log Q_{b,t,j,g,i}\right].
-\tag{T18}
+\begin{gathered}
+ℒ_{\mathrm{LA}}
+=\mathrm{mean}_{j\in𝒥}
+\bigl[-\mathrm{mean}_{b,t,g}\\
+\sum_iP_{b,t+j,g,i}\log Q_{b,t,j,g,i}\bigr].
+\end{gathered}
 $$
 
-Only horizons $\mathcal J$ with available token pairs contribute. The implementation clamps predicted probabilities below at $10^{-9}$ before taking logs. For fixed detached $P$, soft-target cross-entropy equals $`\mathrm{KL}(P\|Q)+H(P)`$. The teacher entropy has no gradient through this loss, so its optimization direction matches forward KL.
+<p align="right">(T18)</p>
+
+Only horizons $𝒥$ with available token pairs contribute. The implementation clamps predicted probabilities below at $10^{-9}$ before taking logs. For fixed detached $P$, soft-target cross-entropy equals $`\mathrm{KL}(P\|Q)+H(P)`$. The teacher entropy has no gradient through this loss, so its optimization direction matches forward KL.
 
 Padding and document-boundary handling depend on the active training path. This loss differs from classifying one cluster ID. Expert-to-page mapping occurs later in the runtime. Code: [lookahead_supervision_loss](../chronos/model/temporal_loss.py#L283).
 
@@ -266,25 +298,32 @@ Use $j=r+1$ for the one-based executed depth in this section. The halting head p
 Let $c_{j-1}=\sum_{i<j}w_i$, and let $j_{\min}$ be the effective minimum executed depth. For an eligible active token,
 
 $$
+\begin{gathered}
 w_j=\begin{cases}
 0,&j\lt j_{\min},\\
-1-c_{j-1},&\text{threshold crossed or final executed iteration},\\
+1-c_{j-1},&\begin{gathered}\text{threshold crossed}\\
+\text{or final}\\
+\text{executed iteration}\end{gathered},\\
 a_j,&\text{otherwise}.
-\end{cases}
-\qquad
-\overline h=\sum_jw_jh^{(j)},\quad\sum_jw_j=1.
-\tag{T19}
+\end{cases}\\
+\overline h=\sum_jw_jh^{(j)},\\
+\sum_jw_j=1.
+\end{gathered}
 $$
+
+<p align="right">(T19)</p>
 
 The expectation and unweighted ponder penalty are
 
 $$
-D_{\mathrm{used}}=\sum_jjw_j,
-\qquad
-\mathcal L_{\mathrm{ponder}}=
+\begin{gathered}
+D_{\mathrm{used}}=\sum_jjw_j,\\
+ℒ_{\mathrm{ponder}}=
 \mathrm{mean}\max(D_{\mathrm{used}}-1,0).
-\tag{T20}
+\end{gathered}
 $$
+
+<p align="right">(T20)</p>
 
 Subtracting one sets the ponder baseline at a single mandatory pass. With a minimum depth above one, the smallest attainable penalty is correspondingly higher. Already halted tokens receive zero subsequent weight. The threshold is numerically clipped into $[10^{-6},1]$, and a draft override clips minimum depth to the executed state count. The coefficient `ponder_loss_coef` is applied once in the trainer. The [implementation](../chronos/model/recurrent.py#L180) does not divide Equation T20 by configured $R$.
 
@@ -313,9 +352,10 @@ Training does not physically break on halting. However, scheduled depth jitter c
 The base loss depends on the training stage. The following decomposition avoids applying any coefficient twice:
 
 $$
-\mathcal L=\mathcal L_{\mathrm{base}}+\sum_j\lambda_j\mathcal R_j.
-\tag{T21}
+ℒ=ℒ_{\mathrm{base}}+\sum_j\lambda_jℛ_j.
 $$
+
+<p align="right">(T21)</p>
 
 | Unweighted term or family | Config coefficient | Role and boundary |
 |---|---|---|

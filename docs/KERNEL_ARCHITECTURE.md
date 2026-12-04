@@ -33,11 +33,14 @@ flowchart TB
 The input operation is a lookup. The output operation is a linear projection:
 
 $$
-h_{b,t}^{(0)}=W_{\mathrm{in}}[x_{b,t}],\qquad
-z_{b,t}=W_{\mathrm{out}}\mathrm{RMSNorm}(h_{b,t}^{\mathrm{coda}}),
-\quad W_{\mathrm{in}},W_{\mathrm{out}}\in\mathbb R^{V\times d}.
-\tag{K.1}
+\begin{gathered}
+h_{b,t}^{(0)}=W_{\mathrm{in}}[x_{b,t}],\\
+z_{b,t}=W_{\mathrm{out}}\mathrm{RMSNorm}(h_{b,t}^{\mathrm{coda}}),\\
+W_{\mathrm{in}},W_{\mathrm{out}}\inℝ^{V\times d}.
+\end{gathered}
 $$
+
+<p align="right">(K.1)</p>
 
 Here hidden vectors use a column-vector convention. Actual batch code applies the equivalent row-vector multiplication. If `tie_word_embeddings=True`, the two weights share parameters. Drawing two lanes does not create two independent parameter copies.
 
@@ -58,10 +61,13 @@ These observation points are implemented in the [forward dispatch](../chronos/mo
 For a full block $F_\ell$, define
 
 $$
-u=h+A_\ell(N_{\ell,1}(h)),\qquad
+\begin{gathered}
+u=h+A_\ell(N_{\ell,1}(h)),\\
 F_\ell(h)=u+M_\ell(N_{\ell,2}(u)).
-\tag{K.2}
+\end{gathered}
 $$
+
+<p align="right">(K.2)</p>
 
 The two residual additions have different input states. Attention updates $h$; the MLP updates $u$. In `first_only` recurrent reader iterations, the attention sublayer is bypassed and the MLP operates on the current recurrent state. It does not repeatedly reuse a frozen attention output as the entire hidden state.
 
@@ -87,18 +93,22 @@ For the default SiLU activation, a bias-free SwiGLU expert with intermediate wid
 
 $$
 E(h)=W_d\bigl[\mathrm{SiLU}(W_g h)\odot(W_u h)\bigr].
-\tag{K.3}
 $$
+
+<p align="right">(K.3)</p>
 
 Its three matrices contain $3dm$ weights. Dense and expert intermediate widths are separate configuration fields. There is no general requirement that either equals $4d$.
 
 For routed expert probabilities $p=\mathrm{softmax}_{\mathrm{FP32}}(W_r h)$, let $I$ be the selected top-$`k`$ set. The normal fully available MoE path is
 
 $$
-M(h)=\sum_{i\in I}a_iE_i(h)+\bar S(h),\qquad
+\begin{gathered}
+M(h)=\sum_{i\in I}a_iE_i(h)+\bar S(h),\\
 \bar S(h)=\frac{1}{S_s}\sum_{j=1}^{S_s}S_j(h).
-\tag{K.4}
+\end{gathered}
 $$
+
+<p align="right">(K.4)</p>
 
 With `norm_topk_prob=True`, $a_i=p_i/\sum_{j\in I}p_j$. Otherwise the selected probabilities retain their original mass. Equation (K.4) assumes $S_s>0$; a configuration without shared experts has no shared term. See [MoE dispatch and shared averaging](../chronos/model/moe_chronos.py#L119).
 
@@ -111,12 +121,14 @@ The implemented contracted step is indexed by recurrent group and iteration. It 
 $$
 \begin{aligned}
 h^{\ast}&=h+e_r+u_g,\\
-\Phi_{r,g}(h)&=h+\alpha_g\left[F_{P+g}(h^{\ast};\mathcal K_g^{(0)})-h\right].
+\Phi_{r,g}(h)&=h\\
+&\quad+\alpha_g\left[F_{P+g}(h^{\ast};𝒦_g^{(0)})-h\right].
 \end{aligned}
-\tag{K.5}
 $$
 
-The learned vectors $e_r,u_g$ encode iteration and group. The subtraction uses the unconditioned state $h$. With `shared_first`, $\mathcal K_g^{(0)}$ denotes the writer iteration's attention view. Other cache policies change that argument. The controller implements [conditioning and contraction](../chronos/model/recurrent.py#L136); the executor invokes it [for each layer call](../chronos/model/model_chronos.py#L283).
+<p align="right">(K.5)</p>
+
+The learned vectors $e_r,u_g$ encode iteration and group. The subtraction uses the unconditioned state $h$. With `shared_first`, $𝒦_g^{(0)}$ denotes the writer iteration's attention view. Other cache policies change that argument. The controller implements [conditioning and contraction](../chronos/model/recurrent.py#L136); the executor invokes it [for each layer call](../chronos/model/model_chronos.py#L283).
 
 ```mermaid
 flowchart TB
@@ -131,15 +143,18 @@ For block order, one cycle composes the $G$ contracted group maps, then repeats 
 
 ### What the Euler interpretation establishes
 
-If conditioning and cached context are fixed, a single group update has the explicit-Euler form for a vector field $v(h)=F(h+c;\mathcal K)-h$. In the actual network, conditioning changes with $r$ and different group maps are composed. The ODE analogy explains the role of step size; it does not establish convergence, depth invariance or an optimal horizon.
+If conditioning and cached context are fixed, a single group update has the explicit-Euler form for a vector field $v(h)=F(h+c;𝒦)-h$. In the actual network, conditioning changes with $r$ and different group maps are composed. The ODE analogy explains the role of step size; it does not establish convergence, depth invariance or an optimal horizon.
 
-For fixed $c,\mathcal K$ and an $L_F$-Lipschitz block, the triangle inequality gives
+For fixed $c,𝒦$ and an $L_F$-Lipschitz block, the triangle inequality gives
 
 ```math
+\begin{gathered}
 \|\Phi(x)-\Phi(y)\|
-\le\bigl(|1-\alpha|+|\alpha|L_F\bigr)\|x-y\|.
-\tag{K.6}
+\\ \le\bigl(|1-\alpha|+|\alpha|L_F\bigr)\|x-y\|.
+\end{gathered}
 ```
+
+<p align="right">(K.6)</p>
 
 A bound below one is sufficient for contraction under these assumptions. Bounding $\alpha$ alone does not certify the block's Lipschitz constant. [THEORY.md](THEORY.md) develops the derivation and its limits; [LOOP_DEPTH.md](LOOP_DEPTH.md) keeps step-matched and wall-time-matched evidence separate.
 
@@ -178,18 +193,22 @@ Let $b$ be bytes per stored element, excluding quantization metadata. An unquant
 
 $$
 M_{\mathrm{MLA}}=bBLd_c.
-\tag{K.7}
 $$
+
+<p align="right">(K.7)</p>
 
 With persisted rotary keys, it uses $bBL(d_c+H_{\mathrm{kv}}d_r)$. The expression $d_c+d_r$ is generally incorrect because rotary keys carry a KV-head axis. These are element counts multiplied by $b$, not dimension counts relabelled as bytes.
 
 SWA retains keys and values. For retained length $L_w$, its unquantized payload is
 
 $$
-M_{\mathrm{SWA}}=2bBL_wH_{\mathrm{kv}}d_h,\qquad
+\begin{gathered}
+M_{\mathrm{SWA}}=2bBL_wH_{\mathrm{kv}}d_h,\\
 L_w\le W+\text{cache slack}
-\tag{K.8}
+\end{gathered}
 $$
+
+<p align="right">(K.8)</p>
 
 in bounded decode. A shared prefill view can be longer than the retained cache. The implementation concatenates and slices tensors; a physical ring-buffer allocator should not be inferred. Int8 caches also require scales and metadata, so equations (K.7–K.8) are payload baselines.
 
@@ -203,16 +222,20 @@ Define expert-to-cluster membership $`A_{i,c}\in\{0,1\}`$. Aggregate routing pro
 
 ```math
 p(c\mid w)=\sum_i A_{i,c}\,\mathrm{mean}_{(t,v)\in w}p_{t,v,i}.
-\tag{K.9}
 ```
+
+<p align="right">(K.9)</p>
 
 Here $v$ indexes actual dispatches, including recurrent calls. A window objective uses the mutual information
 
 $$
-I(w;c)=H(\bar p)-\mathbb E_wH(p(\cdot\mid w)),\qquad
-\mathcal L_{\mathrm{cl}}=1-\frac{I(w;c)}{\log N_c}.
-\tag{K.10}
+\begin{gathered}
+I(w;c)=H(\bar p)-𝔼_wH(p(\cdot\mid w)),\\
+ℒ_{\mathrm{cl}}=1-\frac{I(w;c)}{\log N_c}.
+\end{gathered}
 $$
+
+<p align="right">(K.10)</p>
 
 Low conditional entropy concentrates each stream's page demand. High marginal entropy discourages every stream from using one cluster. Segment mode uses separator-derived document segments and weights them by valid-token count when a token mask is supplied. Without a mask, all positions count. If input IDs are absent, the Torch trainer uses fixed windows. Degenerate cluster counts or insufficient stream units produce no useful locality signal. [CLUSTER_LOCALITY.md](CLUSTER_LOCALITY.md) derives the objective and the weighted segment implementation.
 
@@ -254,9 +277,13 @@ The normal shared residual remains active in all these paths when shared experts
 For a missed set $J\subseteq I$, the substitution error at the MoE output is
 
 $$
-\widetilde M(h)-M(h)=\sum_{i\in J}a_i\bigl[\bar S(h)-E_i(h)\bigr].
-\tag{K.11}
+\begin{gathered}
+\widetilde M(h)-M(h)\\
+=\sum_{i\in J}a_i\bigl[\bar S(h)-E_i(h)\bigr].
+\end{gathered}
 $$
+
+<p align="right">(K.11)</p>
 
 If $`\|\bar S(h)-E_i(h)\|\le D(h)`$ for the missed experts, then its norm is bounded by $D(h)\sum_{i\in J}|a_i|$. The code does not enforce a uniform $D(h)$ or translate this local bound into a validation-CE guarantee. [MOE_ROUTING.md](MOE_ROUTING.md) and [LAZY_EXPERTS.md](LAZY_EXPERTS.md) specify the dispatch and loading paths.
 
@@ -277,9 +304,14 @@ Bounded cache admission does not automatically bound transient materialization o
 The lookahead head reads a backbone state and predicts expert distributions for the current and future token positions. With $K$ future horizons and optional group awareness, the output axes are
 
 $$
-(B,T,K+1,E)\quad\text{or}\quad(B,T,K+1,G,E).
-\tag{K.12}
+\begin{gathered}
+(B,T,K+1,E)\\
+\text{or}\\
+(B,T,K+1,G,E).
+\end{gathered}
 $$
+
+<p align="right">(K.12)</p>
 
 The group axis indexes recurrent physical groups; the horizon axis indexes future tokens. The head is a two-linear-layer MLP with SiLU, not a separate language model that proposes tokens. Its output feeds an expert-request scheduler. Source: [Torch head](../chronos/model/lookahead_router.py#L24) and [MLX head](../chronos/mlx/model.py#L37).
 

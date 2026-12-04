@@ -17,10 +17,14 @@ These mechanisms concern training and multi-token prefill. A bounded sliding-win
 A useful accounting identity is
 
 $$
-M_{\mathrm{peak}}=M_{\mathrm{parameters}}+M_{\mathrm{optimizer}}
-+M_{\mathrm{saved}}+M_{\mathrm{working}}+M_{\mathrm{runtime}}.
-\tag{1}
+\begin{gathered}
+M_{\mathrm{peak}}=M_{\mathrm{parameters}}+M_{\mathrm{optimizer}}\\
++M_{\mathrm{saved}}+M_{\mathrm{working}}\\
++M_{\mathrm{runtime}}.
+\end{gathered}
 $$
+
+<p align="right">(1)</p>
 
 The terms need not peak at the same instant, so summing their individual maxima would overestimate the true peak. Equation (1) instead describes the live allocations at the instant of peak usage. The long-context options mostly target saved and working activations. They do not remove parameters, optimizer states or the final hidden-state sequence.
 
@@ -40,21 +44,26 @@ flowchart TB
 
 ## 2. Chunked cross-entropy, derived from the full loss
 
-Let $N$ be the number of flattened supervised positions before ignoring labels, $V$ the vocabulary size, $h_n\in\mathbb R^d$ a hidden row, and $W\in\mathbb R^{V\times d}$ the output projection. For label $y_n$, the per-row negative log-likelihood is
+Let $N$ be the number of flattened supervised positions before ignoring labels, $V$ the vocabulary size, $h_n\inℝ^d$ a hidden row, and $W\inℝ^{V\times d}$ the output projection. For label $y_n$, the per-row negative log-likelihood is
 
 $$
-\ell_n=\log\sum_{v=1}^{V}\exp\big((Wh_n)_v\big)-(Wh_n)_{y_n}.
-\tag{2}
+\begin{gathered}
+\ell_n=\log\sum_{v=1}^{V}\exp\big((Wh_n)_v\big)\\
+-(Wh_n)_{y_n}.
+\end{gathered}
 $$
+
+<p align="right">(2)</p>
 
 Let $m_n$ be one for a valid label and zero for `ignore_index`. Partition the rows into chunks $I_j$. The global mean is exactly
 
 $$
-\mathcal L=
+ℒ=
 \frac{\sum_j\sum_{n\in I_j}m_n\ell_n}
 {\max(1,\sum_j\sum_{n\in I_j}m_n)}.
-\tag{3}
 $$
+
+<p align="right">(3)</p>
 
 Equation (3) explains why the implementation accumulates **loss sums and valid-label counts**. Averaging chunk means would give unequal weights to a short final chunk or chunks with different numbers of ignored labels. The shifted language-model helper aligns `hidden[:, :-1]` with `labels[:, 1:]`. [Chunk sum and mean](../chronos/mlx/chunked_ce.py#L18), [causal shift](../chronos/mlx/chunked_ce.py#L56)
 
@@ -74,10 +83,13 @@ flowchart TB
 With FP32 logits, the full temporary buffer contains $4NV$ bytes. For a chunk of at most $c$ **flattened rows**, its corresponding buffer is bounded by
 
 $$
-M_{\mathrm{logits,chunk}}\leq4cV\ \mathrm{bytes},
-\qquad M_{\mathrm{logits,full}}=4NV\ \mathrm{bytes}.
-\tag{4}
+\begin{gathered}
+M_{\mathrm{logits,chunk}}\leq4cV\ \mathrm{bytes},\\
+M_{\mathrm{logits,full}}=4NV\ \mathrm{bytes}.
+\end{gathered}
 $$
+
+<p align="right">(4)</p>
 
 There is no extra batch factor in $c$: the helper already flattens batch and sequence dimensions. As an arithmetic example, $c=1024$ and $V=32768$ give 134,217,728 bytes, or 128 MiB. A single 65,536-row matrix at the same vocabulary gives 8 GiB. These are tensor-size calculations, not measured process peaks.
 
@@ -90,19 +102,26 @@ Chunked CE avoids full vocabulary logits in the selected training-loss path. Oth
 For a query at absolute position $q$, causal attention permits key positions $k\leq q$. SWA adds $k>q-W$, where $W$ is the window. Optional document masking adds equality of document IDs:
 
 ```math
-A_{qk}=\mathbf 1\{k\leq q\}
-\mathbf 1\{k>q-W\}\mathbf 1\{\mathrm{doc}(q)=\mathrm{doc}(k)\}.
-\tag{5}
+\begin{gathered}
+A_{qk}=𝟏\{k\leq q\}
+\\ 𝟏\{k>q-W\}𝟏\{\mathrm{doc}(q)=\mathrm{doc}(k)\}.
+\end{gathered}
 ```
+
+<p align="right">(5)</p>
 
 The window and document factors are omitted when disabled. Chronos blocks **queries**, then invokes the fused scaled-dot-product attention kernel over each block's visible key span. It does not implement a separate online softmax over independently normalized key chunks. [Mask construction](../chronos/mlx/blockwise_attention.py#L25), [fused call](../chronos/mlx/blockwise_attention.py#L48)
 
 For a query block spanning absolute positions $[q_0,q_1)$ with $q_1-q_0\leq c$, the SWA reader selects
 
 $$
-k_0=\max(0,q_0-W+1),\qquad k_1=\min(T,q_1).
-\tag{6}
+\begin{gathered}
+k_0=\max(0,q_0-W+1),\\
+k_1=\min(T,q_1).
+\end{gathered}
 $$
+
+<p align="right">(6)</p>
 
 The block's union of visible keys can therefore contain up to $W+c-1$ positions, even though each individual query sees at most $W$ keys. The per-query mask inside that span preserves the original attention rule. For full causal attention, $k_0=0$. [Block bounds](../chronos/mlx/blockwise_attention.py#L55)
 
@@ -123,10 +142,13 @@ For batch $B$, query heads $H_q$ and head width $d_h$, the leading full-causal a
 For the implemented SWA block span, a corresponding work estimate is
 
 ```math
+\begin{gathered}
 O\left(\frac{T}{c}\,BH_q\,c(W+c)d_h\right)
-=O\left(BH_qT(W+c)d_h\right).
-\tag{7}
+\\ =O\left(BH_qT(W+c)d_h\right).
+\end{gathered}
 ```
+
+<p align="right">(7)</p>
 
 Its score working set is approximately $O(BH_qc(W+c))$. This explains why a larger block can improve one global MLA layer yet hurt a mixed model's SWA layers. These are implementation-level complexity estimates; fused kernels and allocator behavior determine measured peaks. The source serializes output dependencies and checkpoints attention blocks. [Dependencies](../chronos/mlx/blockwise_attention.py#L76)
 
@@ -140,8 +162,9 @@ For one cache slot, scalar width $b$ bytes, $H_{kv}$ key/value heads, content la
 
 $$
 M_{\mathrm{MLA,cache}}=BT(d_c+H_{kv}d_r)b.
-\tag{8}
 $$
+
+<p align="right">(8)</p>
 
 A conventional SWA decode cache is approximately $B\min(T,W)H_{kv}(d_k+d_v)b$ per slot, before metadata and speculative slack. These are inference-cache payload estimates. They do not describe all training activations. Slot multiplicity also depends on the recurrent attention mode; see [ATTENTION.md](ATTENTION.md).
 

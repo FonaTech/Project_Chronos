@@ -19,8 +19,10 @@ This distinction gives the mechanism three separate objects:
 Let $E$ be the routed-expert count and $N_c$ the number of clusters. Membership is
 
 ```math
- \pi:\{0,\ldots,E-1\}\longrightarrow\{0,\ldots,N_c-1\},\qquad
- M_{e,c}=\mathbf1\{\pi(e)=c\}.
+\begin{gathered}
+\pi:\{0,\ldots,E-1\}\to\{0,\ldots,N_c-1\},
+\\ M_{e,c}=𝟏\{\pi(e)=c\}.
+\end{gathered}
 ```
 
 The current training path obtains $M$ from `training_clusters(config)`. It splits expert IDs into contiguous, near-equal groups. The cluster count is the explicit positive `cluster_locality_clusters`, or otherwise
@@ -36,7 +38,7 @@ Every physical MoE layer has its own expert weights. Applying the same expert-ID
 The trainer supplies router probabilities
 
 $$
- Q\in\mathbb R^{B\times T\times V\times E},\qquad
+ Q\inℝ^{B\times T\times V\times E},\qquad
  \sum_eQ_{b,t,v,e}=1,
 $$
 
@@ -74,25 +76,32 @@ $$
 Entropy and conditional entropy, using natural logarithms, are
 
 $$
- H(C)=-\sum_c\bar p_c\log\bar p_c,
- \qquad
- H(C\mid W)=-\sum_w\alpha_w\sum_cp(c\mid w)\log p(c\mid w).
+\begin{gathered}
+H(C)=-\sum_c\bar p_c\log\bar p_c,\\
+H(C\mid W)=-\sum_w\alpha_w\sum_cp(c\mid w)\\
+\log p(c\mid w).
+\end{gathered}
 $$
 
 Their difference is mutual information:
 
 $$
- I(W;C)=H(C)-H(C\mid W)
-       =\sum_w\alpha_w\sum_cp(c\mid w)
+\begin{gathered}
+I(W;C)=H(C)-H(C\mid W)\\
+=\sum_w\alpha_w\sum_cp(c\mid w)
          \log\frac{p(c\mid w)}{\bar p_c}.
+\end{gathered}
 $$
 
 The second expression is the weighted mean of $`D_{\mathrm{KL}}(p(C\mid w)\|\bar p)`$. It is nonnegative for valid probability distributions. Since $I(W;C)\le H(C)\le\log N_c$,
 
 $$
- L_{\mathrm{cl}}=1-\frac{I(W;C)}{\log N_c}
- =1-\frac{H(C)}{\log N_c}+\frac{H(C\mid W)}{\log N_c}
- \in[0,1],\qquad N_c>1.
+\begin{gathered}
+L_{\mathrm{cl}}=1-\frac{I(W;C)}{\log N_c}\\
+=1-\frac{H(C)}{\log N_c}+\frac{H(C\mid W)}{\log N_c}\\
+\in[0,1],\\
+N_c>1.
+\end{gathered}
 $$
 
 This last decomposition explains the two pressures:
@@ -141,9 +150,12 @@ The real field is `cluster_locality_mode="segment"`, not `segment_mode=True`. Se
 For a segment $w$ containing $n_w$ valid tokens, masked pooling is
 
 $$
- p(c\mid w)=\frac{\sum_{t\in w}m_t\sum_v\sum_eQ_{t,v,e}M_{e,c}}
-                  {V\sum_{t\in w}m_t},\qquad
- \alpha_w=\frac{\sum_{t\in w}m_t}{\sum_{w'}\sum_{t\in w'}m_t}.
+\begin{gathered}
+p(c\mid w)\\
+=\frac{\sum_{t\in w}m_t\sum_v\sum_eQ_{t,v,e}M_{e,c}}
+                  {V\sum_{t\in w}m_t},\\
+\alpha_w=\frac{\sum_{t\in w}m_t}{\sum_{w'}\sum_{t\in w'}m_t}.
+\end{gathered}
 $$
 
 The objective therefore weights segments by valid-token count. Changing from fixed windows to documents changes both the statistical unit and potentially its empirical weighting; it is not merely a renamed boundary list. Padding must not become an artificial “topic.” [Segment objective](../chronos/model/temporal_loss.py#L141).
@@ -168,16 +180,19 @@ flowchart TB
 The ordinary cluster objective already pools the dispatch axis. An additional optional term retains the iteration axis explicitly. For recurrent physical group $g$ and iteration $r$, let
 
 $$
- q_{b,t,g,r,c}=\sum_eQ_{b,t,g,r,e}M_{e,c},\qquad
- \bar q_{b,t,g,c}=\frac1R\sum_rq_{b,t,g,r,c}.
+\begin{gathered}
+q_{b,t,g,r,c}=\sum_eQ_{b,t,g,r,e}M_{e,c},\\
+\bar q_{b,t,g,c}=\frac1R\sum_rq_{b,t,g,r,c}.
+\end{gathered}
 $$
 
 The implementation uses mean total variation from the iteration mean:
 
 $$
- L_{\mathrm{iter}}
- =\mathrm{mean}_{b,t,g,r}
-    \left[\frac12\sum_c|q_{b,t,g,r,c}-\bar q_{b,t,g,c}|\right],
+\begin{gathered}
+L_{\mathrm{iter}}=\mathrm{mean}_{b,t,g,r}\\
+\bigl[\frac12\sum_c|q_{b,t,g,r,c}-\bar q_{b,t,g,c}|\bigr],
+\end{gathered}
 $$
 
 with a valid-token-weighted mean when a mask is supplied. This is **not** a fixed teacher at iteration zero. It permits different expert IDs inside the same cluster. [Iteration term](../chronos/model/temporal_loss.py#L474).
@@ -283,8 +298,11 @@ The $\lambda_{\mathrm{cl}}=0$ reference itself uses 7.45 distinct experts per to
 Let $p(\cdot\mid w)$ be the pooled cluster distribution of stream $w$ (sections 1 and 3) and $\bar p$ its weighted marginal. For a budget $B<N_c$,
 
 ```math
- L_{\mathrm{budget}}=1-\frac{H(\bar p)}{\log N_c}+\sum_w\alpha_w\,S_B\!\left(p(\cdot\mid w)\right),\qquad
- S_B(p)=\sum_{c\notin\mathrm{top}_B(p)}p_c .
+\begin{gathered}
+L_{\mathrm{budget}}=1-\frac{H(\bar p)}{\log N_c}
+\\ +\sum_w\alpha_w\,S_B\!\left(p(\cdot\mid w)\right),
+\\ S_B(p)=\sum_{c\notin\mathrm{top}_B(p)}p_c .
+\end{gathered}
 ```
 
 The ranking $\mathrm{top}_B$ is held fixed in the backward pass, so the spill term moves mass into a stream's $B$ heaviest clusters and leaves the split among them free. The loss is zero when the marginal is uniform and every stream stays within $B$ clusters. With $B\ge N_c$ only the balance term remains. `cluster_locality_budget=0` chooses $B=\lceil N_c/2\rceil$. [Torch](../chronos/model/temporal_loss.py#L87), [budget rule](../chronos/expert_clusters.py#L40).
@@ -292,7 +310,7 @@ The ranking $\mathrm{top}_B$ is held fixed in the backward pass, so the spill te
 The dispatch mass keeps each dispatch's selected experts:
 
 ```math
- \tilde Q_{t,v,e}=\frac{Q_{t,v,e}\,\mathbf1\{e\in\mathrm{top}_k(Q_{t,v})\}}{\sum_{e'\in\mathrm{top}_k(Q_{t,v})}Q_{t,v,e'}} .
+ \tilde Q_{t,v,e}=\frac{Q_{t,v,e}\,𝟏\{e\in\mathrm{top}_k(Q_{t,v})\}}{\sum_{e'\in\mathrm{top}_k(Q_{t,v})}Q_{t,v,e'}} .
 ```
 
 With `cluster_input_detach=True`, each training dispatch records one more tensor, $`\mathrm{softmax}(W_g\,\mathrm{sg}(x))`$, where $\mathrm{sg}$ stops the gradient. Only the cluster term reads it, so this term changes $W_g$ and never $x$. Routing, the CE path and the other auxiliary terms still use the live router. The cost is one extra gate projection per training dispatch. [Torch record](../chronos/model/moe_chronos.py#L160), [MLX twin](../chronos/mlx/training/trainer.py#L358).

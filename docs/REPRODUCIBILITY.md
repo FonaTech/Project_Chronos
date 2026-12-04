@@ -43,10 +43,13 @@ The linked experiment records retain the full numerical values. Plots use record
 Let an arm provide observed evaluations $(s_j,t_j,c_j)$: optimizer step, elapsed training time and CE. A step-matched comparison uses a shared observed step $s$:
 
 $$
-\Delta_{\mathrm{step}}(s)=c_A(s)-c_B(s),
-\qquad s\in\mathcal S_A\cap\mathcal S_B.
-\tag{R.1}
+\begin{gathered}
+\Delta_{\mathrm{step}}(s)=c_A(s)-c_B(s),\\
+s\in𝒮_A\cap𝒮_B.
+\end{gathered}
 $$
+
+<p align="right">(R.1)</p>
 
 It asks about optimization progress per update. A wall-time comparison instead uses a stated time budget or nearest recorded time. It includes differences in throughput and thus tokens processed.
 
@@ -70,11 +73,13 @@ The final CE from two timed arms is not automatically a matched-step result. A n
 For prompt $i$, let $n_i$ be generated tokens and $t_i$ its measured duration. These two throughput summaries differ:
 
 $$
-v_{\mathrm{pooled}}=\frac{\sum_i n_i}{\sum_i t_i},
-\qquad
+\begin{gathered}
+v_{\mathrm{pooled}}=\frac{\sum_i n_i}{\sum_i t_i},\\
 \bar v_{\mathrm{prompt}}=\frac1N\sum_i\frac{n_i}{t_i}.
-\tag{R.2}
+\end{gathered}
 $$
+
+<p align="right">(R.2)</p>
 
 A boxed distribution of per-prompt speeds should not be described as the pooled summary value. Similarly, demand loads per token can be pooled or averaged per prompt. The record and plot must identify the chosen denominator.
 
@@ -150,13 +155,16 @@ This schema applies to new benchmark records. Existing records may omit fields; 
 For generated tokens,
 
 $$
+\begin{gathered}
 t_{\mathrm{total}}=
 t_{\mathrm{setup}}+
-t_{\mathrm{prefill}}+
+t_{\mathrm{prefill}}+\\
 t_{\mathrm{decode}}+
 t_{\mathrm{finalization}}
-\tag{R.3}
+\end{gathered}
 $$
+
+<p align="right">(R.3)</p>
 
 is an accounting decomposition. The actual benchmark timer may include only some terms. Report its boundaries before computing a speedup. Async work can overlap these terms, so the decomposition must not be interpreted as a sum of independently measured, non-overlapping kernel durations unless the instrumentation guarantees that partition.
 
@@ -164,8 +172,9 @@ For a paired prompt speedup, report both raw durations and
 
 $$
 S_i=\frac{t_{i,\mathrm{reference}}}{t_{i,\mathrm{candidate}}}.
-\tag{R.4}
 $$
+
+<p align="right">(R.4)</p>
 
 Use only prompts with a matched task and output stopping rule. A shorter generated sequence can otherwise masquerade as a faster decoder.
 

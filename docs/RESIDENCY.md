@@ -31,7 +31,7 @@ The `.ctsr` extension denotes a safetensors container. The actual sidecar is `cl
 
 ## 2. Cache capacity and the working set
 
-Let $\mathcal W_t$ be the set of expert payloads touched during one forward and $K$ the retained capacity. If $|\mathcal W_t|>K$, some payload must be evicted before the forward ends. This is a capacity constraint, not necessarily a correctness failure: execution can materialize and run experts sequentially.
+Let $𝒲_t$ be the set of expert payloads touched during one forward and $K$ the retained capacity. If $|𝒲_t|>K$, some payload must be evicted before the forward ends. This is a capacity constraint, not necessarily a correctness failure: execution can materialize and run experts sequentially.
 
 The distinction matters for recurrent depth. Reusing parameter blocks does not imply zero expert traffic. Different iterations can select different experts, and the same aggregate page can be needed several times.
 
@@ -39,8 +39,9 @@ For equal-size pages of $p$ bytes, a retained working set contributes roughly
 
 $$
 M_{\mathrm{retained}}\approx Kp.
-\tag{1}
 $$
+
+<p align="right">(1)</p>
 
 This accounting excludes non-expert weights, attention cache, activations, allocator cache and transient loads. On MLX, hot and warm arrays can refer to the same unified-memory storage, so their logical capacities should not be added as independent byte allocations. See [page-size derivation](LAZY_EXPERTS.md#1-what-is-a-page).
 
@@ -75,10 +76,14 @@ At each access, the planner knows the current dispatch ordinal $a$. For expert $
 The store chooses the largest eviction key among eligible candidates. The demand score obeys
 
 ```math
-s_i^{(t+1)}=\rho s_i^{(t)}+\mathbf 1\{i\text{ was used in forward }t\},
-\qquad 0\leq\rho<1.
-\tag{2}
+\begin{gathered}
+s_i^{(t+1)}=\rho s_i^{(t)}
+\\ +𝟏\{i\text{ was used in forward }t\},
+\\ 0\leq\rho<1.
+\end{gathered}
 ```
+
+<p align="right">(2)</p>
 
 This is an exponentially weighted usage indicator per forward, not a learned probability. The rule and actual tuple order are in [the planner](../chronos/residency_planner.py#L98).
 
@@ -90,8 +95,9 @@ Let $r$ be the number of resident pages, $K$ capacity and $U$ the number of resi
 
 $$
 B_{\mathrm{prefetch}}=\max(0,K-r)+U
-\tag{3}
 $$
+
+<p align="right">(3)</p>
 
 missing pages from the early part of its reference. Free slots and pages judged unnecessary create the admission budget. This avoids deliberately displacing a page predicted to be needed sooner; it cannot guarantee that the prediction remains correct. [Prefetch plan](../chronos/residency_planner.py#L143)
 
@@ -100,18 +106,24 @@ missing pages from the early part of its reference. Free slots and pages judged 
 For generated token count $N$, total timed duration $T$, and synchronous expert-demand load count $D$, the reported rates are
 
 $$
-\mathrm{throughput}=\frac{N}{T},\qquad
+\begin{gathered}
+\mathrm{throughput}=\frac{N}{T},\\
 \mathrm{demand\ loads/token}=\frac{D}{N}.
-\tag{4}
+\end{gathered}
 $$
+
+<p align="right">(4)</p>
 
 A policy can reduce $D$ while increasing planning, synchronization or background-loading cost. A simple accounting model is
 
 $$
-T=T_{\mathrm{compute}}+T_{\mathrm{unhidden\ I/O}}+
+\begin{gathered}
+T=T_{\mathrm{compute}}+T_{\mathrm{unhidden\ I/O}}+\\
 T_{\mathrm{planning}}+T_{\mathrm{synchronization}}.
-\tag{5}
+\end{gathered}
 $$
+
+<p align="right">(5)</p>
 
 Equation (5) is explanatory accounting, not a measured decomposition. Page-count reductions establish a change in software demand events. They do not alone establish SSD bandwidth savings or end-to-end acceleration.
 
@@ -136,8 +148,9 @@ The planned mode reduces the demand count by
 
 ```math
 1-\frac{4438}{6876}\approx35.46\%,
-\tag{6}
 ```
+
+<p align="right">(6)</p>
 
 while the recorded throughput changes from 23.17 to 22.47 tokens/s. These data support fewer synchronous demand events in this configuration; they do not show an end-to-end speedup over plain mode.
 

@@ -50,8 +50,9 @@ For ordinary fixed-depth execution without early exits, the number of physical b
 
 $$
 N_{\mathrm{calls}}=P+RG+C.
-\tag{S.1}
 $$
+
+<p align="right">(S.1)</p>
 
 Later-group truncation or adaptive halting changes this count. The expression counts calls, not trainable blocks. The parameterized backbone still has $P+G+C$ physical blocks.
 
@@ -94,8 +95,9 @@ For an unquantized tensor with shape $(n_1,\ldots,n_m)$, payload bytes are
 
 $$
 M_{\mathrm{payload}}=b\prod_{j=1}^{m}n_j.
-\tag{S.2}
 $$
+
+<p align="right">(S.2)</p>
 
 Allocator overhead, quantization scales, tensor metadata, temporary copies and asynchronous in-flight buffers require separate accounting. A warm-cache capacity bounds admission; it may not bound transient load memory.
 

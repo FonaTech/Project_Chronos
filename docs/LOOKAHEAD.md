@@ -21,13 +21,13 @@ Here $K$ denotes the `lookahead_steps` configuration value.
 The head additionally emits slot zero. Its output is
 
 $$
- Q\in\mathbb R^{B\times T\times(K+1)\times E}
+ Q\inℝ^{B\times T\times(K+1)\times E}
 $$
 
 when `layer_aware_lookahead=False`, or
 
 $$
- Q\in\mathbb R^{B\times T\times(K+1)\times G\times E}
+ Q\inℝ^{B\times T\times(K+1)\times G\times E}
 $$
 
 when that flag is true. Softmax is over the final expert axis. Group $g$ is aligned to physical layer $P+g$ in the layer-aware teacher path. It does not mean a separate head for every prelude and coda layer. [Head implementation](../chronos/model/lookahead_router.py#L22), [teacher alignment](../chronos/trainer/loss_mixin.py#L161).
@@ -60,15 +60,22 @@ flowchart TB
 Let $d$ be backbone width and $m=\max(1,\lfloor d/4\rfloor)$. The current head is
 
 $$
- u=\mathrm{SiLU}(W_1h),\qquad z=W_2u,\qquad Q=\mathrm{softmax}_E(\mathrm{reshape}(z)),
+\begin{gathered}
+u=\mathrm{SiLU}(W_1h),\\
+z=W_2u,\\
+Q=\mathrm{softmax}_E(\mathrm{reshape}(z)),
+\end{gathered}
 $$
 
 with bias-free matrices
 
 ```math
- W_1\in\mathbb R^{m\times d},\qquad
- W_2\in\mathbb R^{E(K+1)G_{\mathrm{out}}\times m},\qquad
- G_{\mathrm{out}}=\begin{cases}G,&\text{layer-aware},\\1,&\text{otherwise}.\end{cases}
+\begin{gathered}
+W_1\inℝ^{m\times d},
+\\ W_2\inℝ^{E(K+1)G_{\mathrm{out}}\times m},
+\\ G_{\mathrm{out}}=\begin{cases}G,&\text{layer-aware},
+\\ 1,&\text{otherwise}.\end{cases}
+\end{gathered}
 ```
 
 It uses **SiLU**, not a SwiGLU body, and one projection that is reshaped into offset/group slices. There is no current `lookahead.hidden=256` setting or collection of separately instantiated per-layer output modules. [Torch head](../chronos/model/lookahead_router.py#L31), [MLX head](../chronos/mlx/model.py#L37).
@@ -82,7 +89,10 @@ $$
 For the explicitly named bundled translation configuration, $d=384$, $m=96$, $E=36$, $K=2$ and $G_{\mathrm{out}}=4$. The derived count is
 
 ```math
- P_{\mathrm{LA}}=384\times96+96\times36\times3\times4=78\,336.
+\begin{gathered}
+P_{\mathrm{LA}}=384\times96+96\times36\times3\times4
+\\ =78\,336.
+\end{gathered}
 ```
 
 These are configuration/algebraic counts, not measured latency or a claim that every 50M recipe has this shape. The matrix FMA count per input token has the same leading expression; SiLU, softmax, tensor handling and scheduling add work. [Named configuration](../demos/translation/models/chronos-enzh-50m-sft/config.json).
@@ -153,7 +163,7 @@ $$
 The loss averages valid token/group examples within each offset, then averages available offsets:
 
 ```math
- L_{\mathrm{LA}}=\frac1{|\mathcal D|}\sum_{\delta\in\mathcal D}
+ L_{\mathrm{LA}}=\frac1{|𝒟|}\sum_{\delta\in𝒟}
             \mathrm{mean}_{b,t,g:\,t+\delta\lt T}\ell_{b,t,g}^{(\delta)}.
 ```
 
@@ -172,8 +182,10 @@ The displayed formula assumes unmasked pairs. Document boundaries and valid-toke
 Let $I_{b,t+\delta,g}$ be the teacher's future top-k set. The auxiliary hit-mass proxy is
 
 $$
- M_{b,t,g}^{(\delta)}=\sum_{e\in I_{b,t+\delta,g}}Q_{b,t,\delta,g,e},\qquad
- L_{\mathrm{hit}}=\mathrm{mean}\left[-\log\frac{M^{(\delta)}}{k}\right].
+\begin{gathered}
+M_{b,t,g}^{(\delta)}=\sum_{e\in I_{b,t+\delta,g}}Q_{b,t,\delta,g,e},\\
+L_{\mathrm{hit}}=\mathrm{mean}\left[-\log\frac{M^{(\delta)}}{k}\right].
+\end{gathered}
 $$
 
 The division by $k$ is a constant for the selected setting. It gives a uniform predictor the same reference loss $\log E$ across top-k choices. It does not alter the derivative with respect to $Q$. A prediction can place most of its mass on only part of the teacher set, so this is a differentiable **coverage proxy**, not a theorem guaranteeing exact top-k recall. [Hit-mass implementation](../chronos/model/temporal_loss.py#L340).
@@ -183,8 +195,10 @@ The division by $k$ is a constant for the selected setting. It gives a uniform p
 For a horizon of $K$ future tokens, define the target union
 
 ```math
- U_{b,t,g,e}=\max_{1\le\delta\le K}\mathbf1\{e\in I_{b,t+\delta,g}\},\qquad
- \widehat Q_{b,t,g,e}=\max_{1\le\delta\le K}Q_{b,t,\delta,g,e}.
+\begin{gathered}
+U_{b,t,g,e}=\max_{1\le\delta\le K}𝟏\{e\in I_{b,t+\delta,g}\},
+\\ \widehat Q_{b,t,g,e}=\max_{1\le\delta\le K}Q_{b,t,\delta,g,e}.
+\end{gathered}
 ```
 
 The implemented proxy is
@@ -199,10 +213,12 @@ The maximum across offsets is **not** a normalized categorical distribution or a
 The trainer combines the available terms as
 
 $$
- L_{\mathrm{prediction}}
+\begin{gathered}
+L_{\mathrm{prediction}}
  =\lambda_{\mathrm{LA}}L_{\mathrm{LA}}
- +\lambda_{\mathrm{hit}}L_{\mathrm{hit}}
- +\lambda_{\mathrm{union}}L_{\mathrm{union}}.
+ +\lambda_{\mathrm{hit}}L_{\mathrm{hit}}\\
++\lambda_{\mathrm{union}}L_{\mathrm{union}}.
+\end{gathered}
 $$
 
 It adds them only when prediction/teacher tensors and future offsets are available. [Assembly](../chronos/trainer/loss_mixin.py#L254).

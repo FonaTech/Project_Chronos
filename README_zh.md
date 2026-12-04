@@ -314,14 +314,16 @@ flowchart LR
 M2 之前 LookaheadRouter 没有任何监督——只是个未训练的 head。M2 引入：
 
 ```math
+\begin{gathered}
 L_{\mathrm{lookahead}}
 = \frac{1}{|K_{\mathrm{valid}}|}
 \sum_{k \in K_{\mathrm{valid}}}
-\mathbb{E}_{b,t}
+\\ 𝔼_{b,t}
 \left[
   - \sum_{e=1}^{E}
   \mathrm{sg}(P_{b,t+k,e}) \log Q_{b,t,e}^{(k)}
 \right]
+\end{gathered}
 ```
 
 让前瞻头真正学习预测未来 K 步的路由分布。
@@ -488,12 +490,14 @@ tokens/s。只有确定性 exact-lazy 输出与 full-DRAM 一致、且 fallback 
 ## 损失函数（完整形式）
 
 ```math
+\begin{gathered}
 L_{\mathrm{total}} =
 L_{\mathrm{base}}
 + \lambda_{\mathrm{bal}} L_{\mathrm{aux}}
-+ \lambda_{\mathrm{tmp}} L_{\mathrm{temporal}}
+\\ + \lambda_{\mathrm{tmp}} L_{\mathrm{temporal}}
 + \lambda_{\mathrm{LA}} L_{\mathrm{lookahead}}
-+ \lambda_{\mathrm{anc}} L_{\mathrm{routerKL}}
+\\ + \lambda_{\mathrm{anc}} L_{\mathrm{routerKL}}
+\end{gathered}
 ```
 
 ```math
@@ -502,7 +506,7 @@ L_{\mathrm{aux}} = E \sum_{e=1}^{E} load_e \cdot \overline{p}_e
 
 ```math
 L_{\mathrm{temporal}} =
-\mathbb{E}_{b,t}
+𝔼_{b,t}
 \left[
   \left\| P_{b,t,:} - P_{b,t-1,:} \right\|_2^2
 \right]

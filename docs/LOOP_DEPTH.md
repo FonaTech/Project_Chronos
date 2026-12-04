@@ -10,8 +10,9 @@ Let $P$, $G$ and $C$ be the numbers of prelude, recurrent and coda physical bloc
 
 $$
 N_{\mathrm{calls}}=P+RG+C.
-\tag{L1}
 $$
+
+<p align="right">(L1)</p>
 
 The physical parameter blocks remain $P+G+C$. Depth embeddings add a smaller $R\times d$ parameter table, so total parameter count is not exactly invariant across depths. The recorded totals are 14,979,853 for `d1`, 14,980,333 for depth four, and 14,980,973 for depth eight. These values are the respective JSON `params.total` fields.
 
@@ -52,10 +53,14 @@ flowchart LR
 Each call applies its own group step size:
 
 $$
-\Phi_{r,g}(h)=h+\alpha_g
-\left[F_{P+g}(h+e_r+u_g;\mathcal K_g)-h\right].
-\tag{L2}
+\begin{gathered}
+\Phi_{r,g}(h)=h\\
++\alpha_g
+\left[F_{P+g}(h+e_r+u_g;𝒦_g)-h\right].
+\end{gathered}
 $$
+
+<p align="right">(L2)</p>
 
 The controller does not apply one global $\alpha$ after an entire multi-layer body. In block order, the state passes through the composed group maps within each repeat. In layer order, one group map is repeated before the next group starts. The [executor](../chronos/model/model_chronos.py#L353) implements those two loop nests.
 
@@ -201,8 +206,9 @@ The effective sigmoid step is
 
 $$
 \alpha_g=\alpha_{\min}+(\alpha_{\max}-\alpha_{\min})\sigma(\theta_g).
-\tag{L3}
 $$
+
+<p align="right">(L3)</p>
 
 The raw values in the JSON `dt` arrays are $\theta_g$, not effective step sizes. Converting the final arrays with the recorded [0.05, 1] bounds gives:
 
@@ -268,10 +274,14 @@ Other planner claims about later groups and iteration-locality coefficients shou
 Parameter reuse avoids duplicating full block weights for each repeat. It does not eliminate retained activations or temporary dispatch state. A useful accounting model is
 
 $$
-M_{\mathrm{peak}}=M_{\mathrm{static}}+M_{\mathrm{activations}}(R,T)
-+M_{\mathrm{KV}}(\mathrm{mode},T)+M_{\mathrm{dispatch}}+M_{\mathrm{allocator}}.
-\tag{L4}
+\begin{gathered}
+M_{\mathrm{peak}}=M_{\mathrm{static}}+M_{\mathrm{activations}}(R,T)\\
++M_{\mathrm{KV}}(\mathrm{mode},T)+M_{\mathrm{dispatch}}\\
++M_{\mathrm{allocator}}.
+\end{gathered}
 $$
+
+<p align="right">(L4)</p>
 
 This is an inventory, not a measured decomposition. The existing peak values cannot assign all additional memory to attention activations. Profiling should separately record live tensors, cached state, optimizer state, reserved allocator memory and paging buffers.
 

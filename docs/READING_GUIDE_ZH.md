@@ -42,7 +42,7 @@ flowchart TD
 例如，更新可以写成
 
 $$
-h'=h+\alpha_g\left[F_{P+g}(h+e_r+u_g;\mathcal K)-h\right].
+h'=h+\alpha_g\left[F_{P+g}(h+e_r+u_g;𝒦)-h\right].
 $$
 
 这里的减法使用未加条件向量的 $h$。$`F`$ 已包含块内部的残差加法。外层收缩步与内部残差不是同一个操作。[THEORY](THEORY.md) 推导稳定性界和层次顺序差异，并说明为何有限步长本身不能保证整个模型收敛。

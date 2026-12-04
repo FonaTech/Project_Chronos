@@ -46,22 +46,24 @@ Valid grouped-head shapes require the query heads to map consistently onto KV gr
 For an attention input $z$, the normalized shared KV latent is
 
 $$
-c_t=\mathrm{RMSNorm}_{KV}(W_{DKV}z_t)\in\mathbb R^{d_c}.
-\tag{A1}
+c_t=\mathrm{RMSNorm}_{KV}(W_{DKV}z_t)\inℝ^{d_c}.
 $$
+
+<p align="right">(A1)</p>
 
 RMSNorm denotes root mean square normalization. The projections for a query head $h$ and KV group $m=m(h)$ are
 
 $$
 \begin{aligned}
-q^C_{t,h}&=N_Q^C(W_{QC,h}z_t)\in\mathbb R^{d_n},\\
-q^R_{t,h}&=\mathrm{RoPE}_t\left(N_Q^R(W_{QR,h}z_t)\right)\in\mathbb R^{d_r},\\
-k^C_{s,m}&=W_{KC,m}c_s\in\mathbb R^{d_n},\\
-k^R_{s,m}&=\mathrm{RoPE}_s(W_{KR,m}c_s)\in\mathbb R^{d_r},\\
-v_{s,m}&=W_{V,m}c_s\in\mathbb R^{d_h}.
+q^C_{t,h}&=N_Q^C(W_{QC,h}z_t)\inℝ^{d_n},\\
+q^R_{t,h}&=\mathrm{RoPE}_t\left(N_Q^R(W_{QR,h}z_t)\right)\inℝ^{d_r},\\
+k^C_{s,m}&=W_{KC,m}c_s\inℝ^{d_n},\\
+k^R_{s,m}&=\mathrm{RoPE}_s(W_{KR,m}c_s)\inℝ^{d_r},\\
+v_{s,m}&=W_{V,m}c_s\inℝ^{d_h}.
 \end{aligned}
-\tag{A2}
 $$
+
+<p align="right">(A2)</p>
 
 RoPE means rotary position embedding. The two query normalizations act within each head fragment. K and V share $c_s$; they do not use independently cached down-projections. There is no learned query-latent down/up pair in this implementation. These definitions follow [projection construction](../chronos/model/hybrid_attention.py#L132) and [forward computation](../chronos/model/hybrid_attention.py#L181).
 
@@ -90,16 +92,20 @@ The score for an allowed key position is
 $$
 s_{t,s,h}=\frac{(q^C_{t,h})^Tk^C_{s,m(h)}
 +(q^R_{t,h})^Tk^R_{s,m(h)}}{\sqrt{d_h}}.
-\tag{A3}
 $$
+
+<p align="right">(A3)</p>
 
 Causal, padding and document masks define the allowed positions. At evaluation, or with attention dropout disabled, softmax and value aggregation are
 
 $$
-a_{t,s,h}=\mathrm{softmax}_{s}(s_{t,s,h}+M_{t,s}),\qquad
+\begin{gathered}
+a_{t,s,h}=\mathrm{softmax}_{s}(s_{t,s,h}+M_{t,s}),\\
 u_{t,h}=\sum_sa_{t,s,h}v_{s,m(h)}.
-\tag{A4}
+\end{gathered}
 $$
+
+<p align="right">(A4)</p>
 
 Training with attention dropout applies a stochastic mask to these probabilities before value aggregation. Concatenating head outputs and applying the output projection returns the attention update, followed by configured residual dropout. The block adds its residual outside this attention module. Calling the attention output a full transformer block would omit that residual and the following MLP.
 
@@ -134,8 +140,9 @@ M_{\mathrm{GQA}} &= 2BT_kH_{kv}d_h\beta,\\
 M_{\mathrm{MLA,latent}} &= BT_kd_c\beta,\\
 M_{\mathrm{MLA,rope}} &= BT_k(d_c+H_{kv}d_r)\beta.
 \end{aligned}
-\tag{A5}
 $$
+
+<p align="right">(A5)</p>
 
 The first factor of two counts keys and values. Head width counts scalars, not bytes. The dtype factor $\beta$ is essential. These expressions exclude tensor metadata, allocator reservations, temporary expanded K/V and attention outputs.
 
@@ -144,8 +151,9 @@ The latent-only ratio against an unquantized GQA baseline with the same KV-head 
 $$
 \frac{M_{\mathrm{GQA}}}{M_{\mathrm{MLA,latent}}}
 =\frac{2H_{kv}d_h}{d_c}.
-\tag{A6}
 $$
+
+<p align="right">(A6)</p>
 
 A small latent relative to $H_qd_h$ alone does not establish this ratio. Extra cached rotary keys can reduce or eliminate the payload advantage for a particular configuration.
 
@@ -162,25 +170,30 @@ The expanded path reconstructs full content keys and values from the latent pref
 For KV group $m$, define
 
 $$
-\widetilde q_{t,h}=W_{KC,m}^Tq^C_{t,h}\in\mathbb R^{d_c}.
-\tag{A7}
+\widetilde q_{t,h}=W_{KC,m}^Tq^C_{t,h}\inℝ^{d_c}.
 $$
+
+<p align="right">(A7)</p>
 
 The content score becomes
 
 $$
 (q^C_{t,h})^TW_{KC,m}c_s
 =(\widetilde q_{t,h})^Tc_s.
-\tag{A8}
 $$
+
+<p align="right">(A8)</p>
 
 After computing the same softmax weights, linearity gives
 
 $$
-\sum_sa_{t,s,h}W_{V,m}c_s
+\begin{gathered}
+\sum_sa_{t,s,h}W_{V,m}c_s\\
 =W_{V,m}\left(\sum_sa_{t,s,h}c_s\right).
-\tag{A9}
+\end{gathered}
 $$
+
+<p align="right">(A9)</p>
 
 The inner weighted sum has latent width $d_c$. It avoids materializing the expanded value prefix for that attention call.
 

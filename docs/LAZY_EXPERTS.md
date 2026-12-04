@@ -24,15 +24,17 @@ For a bias-free SwiGLU expert with hidden width $d$ and intermediate width $d_e$
 
 $$
 N_{\mathrm{expert}}=dd_e+dd_e+d_ed=3dd_e
-\tag{1}
 $$
+
+<p align="right">(1)</p>
 
 parameters. If each stored parameter occupies $b_w$ bytes, a uniform layer-specific page has size
 
 $$
 p_{\mathrm{layer}}=3dd_e b_w.
-\tag{2}
 $$
+
+<p align="right">(2)</p>
 
 An aggregate page across $L_{\mathrm{MoE}}$ identical-width layers has size $L_{\mathrm{MoE}}p_{\mathrm{layer}}$. These expressions exclude tensor metadata, allocator alignment, quantization metadata and transient conversions. The MLX store uses this aggregate estimate when converting byte budgets to expert counts. [Implementation](../chronos/mlx/expert_store.py#L100)
 
@@ -61,8 +63,9 @@ Torch replaces evicted experts with `LazyExpertPlaceholder` modules. Before disc
 
 ```math
 Q_{\mathrm{batches}}=\max\left(1,\;2d\right).
-\tag{3}
 ```
+
+<p align="right">(3)</p>
 
 Here $d$ denotes the `prefetch_depth` configuration value.
 
@@ -145,17 +148,21 @@ The transfer method can return after issuing copies. `CacheManager.ensure_reside
 For a predicted page, define lead time $L=t_{\mathrm{need}}-t_{\mathrm{submit}}$ and load latency
 
 $$
-T_{\mathrm{load}}=T_{\mathrm{queue}}+T_{\mathrm{storage}}+
+\begin{gathered}
+T_{\mathrm{load}}=T_{\mathrm{queue}}+T_{\mathrm{storage}}+\\
 T_{\mathrm{materialize}}+T_{\mathrm{H2D}}.
-\tag{4}
+\end{gathered}
 $$
+
+<p align="right">(4)</p>
 
 In an idealized model without contention or eviction, the uncovered stall is
 
 $$
 T_{\mathrm{stall}}=\max(0,T_{\mathrm{load}}-L).
-\tag{5}
 $$
+
+<p align="right">(5)</p>
 
 Equation (5) explains why prediction helps only when it is timely and the page survives until use. Queueing, shared bandwidth and incorrect predictions can erase that benefit. MLX omits a separate H2D copy term but still pays storage and materialization costs.
 
@@ -174,19 +181,22 @@ The distinction follows [the installed runtime hooks](../chronos/runtime/inferen
 Let $S(h)$ be the mean shared output, $I$ the selected experts, $M\subseteq I$ the missing subset, and $w_i$ the already computed routing weights. The exact and fallback outputs are
 
 $$
-y=S(h)+\sum_{i\in I}w_iE_i(h),
-\qquad
-\widetilde y=S(h)+\sum_{i\in I\setminus M}w_iE_i(h)
+\begin{gathered}
+y=S(h)+\sum_{i\in I}w_iE_i(h),\\
+\widetilde y=S(h)+\sum_{i\in I\setminus M}w_iE_i(h)\\
 +\sum_{i\in M}w_iS(h).
-\tag{6}
+\end{gathered}
 $$
+
+<p align="right">(6)</p>
 
 Thus
 
 ```math
 \widetilde y-y=\sum_{i\in M}w_i\,[S(h)-E_i(h)].
-\tag{7}
 ```
+
+<p align="right">(7)</p>
 
 The code neither zeros missing terms nor renormalizes the surviving experts after the miss. It keeps the always-on shared residual and substitutes shared output inside each missing weighted term. If no shared expert exists, the substitute is zero. Equation (7) also shows why low miss count alone is insufficient: the missing routing mass and the expert/shared discrepancy both matter. A bound such as $`\|\widetilde y-y\|\leq\sum_{i\in M}w_i\|S-E_i\|`$ is a mathematical consequence, not a measured quality guarantee.
 
@@ -198,8 +208,9 @@ $$
 K_{\mathrm{RAM}}=\max\left(1,\left\lfloor
 \frac{B\cdot 2^{20}}{p_{\mathrm{page}}}
 \right\rfloor\right).
-\tag{8}
 $$
+
+<p align="right">(8)</p>
 
 Here $B$ denotes the `ram_budget_mb` value in megabytes and $p_{\mathrm{page}}$ is the on-disk page size in bytes.
 

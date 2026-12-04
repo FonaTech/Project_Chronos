@@ -83,18 +83,21 @@ Chronos combines global MLA and SWA with configurable recurrence. A valid extern
 Let $C$ be a native cache, $\Phi(C)$ its proposed engine representation, and $F$ one decode transition on input token block $x$. A suitable compatibility target is
 
 $$
-F_{\mathrm{native}}(x,C;\theta)=(z,C'),
-\qquad
+\begin{gathered}
+F_{\mathrm{native}}(x,C;\theta)=(z,C'),\\
 F_{\mathrm{engine}}(x,\Phi(C);\theta)=(\widehat z,\widehat C'),
-\tag{1}
+\end{gathered}
 $$
+
+<p align="right">(1)</p>
 
 with a documented numerical tolerance for $z\approx\widehat z$ and the state condition
 
 $$
 \widehat C'=\Phi(C').
-\tag{2}
 $$
+
+<p align="right">(2)</p>
 
 Equation (2) is a proposed acceptance criterion for an adapter, not a property established by the current shim. Shape compatibility alone does not establish it. A cache can have the right dimensions while associating a page with the wrong recurrent iteration or absolute position.
 
@@ -111,10 +114,13 @@ flowchart LR
 For MLA, the adapter must define whether it stores latents and rotary keys or expanded K/V, and how the attention kernel reconstructs the same scores. For SWA, it must preserve the moving window and absolute end index. For speculation, append and rollback must commute with $\Phi$:
 
 $$
-\Phi(\mathrm{truncate}(C,n))
+\begin{gathered}
+\Phi(\mathrm{truncate}(C,n))\\
 =\mathrm{truncate}_{\mathrm{engine}}(\Phi(C),n).
-\tag{3}
+\end{gathered}
 $$
+
+<p align="right">(3)</p>
 
 The native speculative code already defines the truncation behavior, including extra SWA retention for rollback. Reusing a serving engine's ordinary full-attention cache without these conditions would be insufficient. [Native truncation](../chronos/runtime/speculative.py#L23), [speculative state contract](SPEC_DECODE.md#2-the-pending-token-invariant)
 

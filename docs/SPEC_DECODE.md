@@ -71,8 +71,9 @@ At proposal position $i$, let $d_i$ be the shallow proposal and $p_i$ the full-d
 
 ```math
 d_i=\mathop{\mathrm{arg\,max}}\limits_{v}p_i(v).
-\tag{1}
 ```
+
+<p align="right">(1)</p>
 
 At the first disagreement, the verifier emits its own argmax and discards later proposals. Therefore, the emitted prefix matches full-depth greedy decoding when verification computes the same target function, causal masks, positions and cache states. [Greedy branch](../chronos/runtime/speculative.py#L192)
 
@@ -86,25 +87,33 @@ A token $v\sim q$ is accepted with probability
 
 $$
 a(v)=\min\left(1,\frac{p(v)}{q(v)}\right).
-\tag{2}
 $$
+
+<p align="right">(2)</p>
 
 Its unconditional accepted probability mass is $q(v)a(v)=\min[p(v),q(v)]$. The total rejection probability is
 
 $$
-Z=1-\sum_v\min[p(v),q(v)]
- =\sum_v[p(v)-q(v)]_+,
-\qquad [x]_+=\max(x,0).
-\tag{3}
+\begin{gathered}
+Z=1-\sum_v\min[p(v),q(v)]\\
+=\sum_v[p(v)-q(v)]_+,\\
+[x]_+=\max(x,0).
+\end{gathered}
 $$
+
+<p align="right">(3)</p>
 
 On rejection, sample a correction from $r(v)=[p(v)-q(v)]_+/Z$. Combining the accepted and rejected branches gives
 
 $$
-\Pr(\mathrm{output}=v)
-=\min[p(v),q(v)]+Zr(v)=p(v).
-\tag{4}
+\begin{gathered}
+\Pr(\mathrm{output}=v)\\
+=\min[p(v),q(v)]+Zr(v)\\
+=p(v).
+\end{gathered}
 $$
+
+<p align="right">(4)</p>
 
 Equation (4) proves the single-step distributional result in exact arithmetic. Applying it successively after each accepted context establishes the sequence result. The implementation uses a denominator guard and finite precision; an empirical numerical-parity check remains necessary for each backend. [Rejection implementation](../chronos/runtime/speculative.py#L102), [MLX counterpart](../chronos/mlx/speculative.py#L95)
 
@@ -127,19 +136,21 @@ The currently exposed MLX speculative path requires `repetition_penalty=1`. A fu
 High acceptance is necessary for useful speculation, but is insufficient for acceleration. As an explanatory model, assume each proposal is accepted with a constant conditional probability $\alpha$. Then the number $A$ of accepted draft tokens satisfies
 
 $$
-\mathbb E[A]=\sum_{i=1}^{\gamma}\Pr(A\geq i)
+𝔼[A]=\sum_{i=1}^{\gamma}\Pr(A\geq i)
 =\sum_{i=1}^{\gamma}\alpha^i.
-\tag{5}
 $$
 
-A round emits approximately $1+\mathbb E[A]$ new tokens, ignoring output limits and end-of-sequence termination. If one shallow proposal costs $C_d$, verification of $\gamma+1$ positions costs $C_v(\gamma+1)$, and additional loading/planning costs $C_{\mathrm{io}}$, the corresponding cost per emitted token is approximately
+<p align="right">(5)</p>
+
+A round emits approximately $1+𝔼[A]$ new tokens, ignoring output limits and end-of-sequence termination. If one shallow proposal costs $C_d$, verification of $\gamma+1$ positions costs $C_v(\gamma+1)$, and additional loading/planning costs $C_{\mathrm{io}}$, the corresponding cost per emitted token is approximately
 
 $$
 \overline C_{\mathrm{spec}}\approx
 \frac{\gamma C_d+C_v(\gamma+1)+C_{\mathrm{io}}}
 {1+\sum_{i=1}^{\gamma}\alpha^i}.
-\tag{6}
 $$
+
+<p align="right">(6)</p>
 
 A speedup requires $\overline C_{\mathrm{spec}}<C_{\mathrm{plain}}$. Equations (5)–(6) are an analysis model, not a fit to the recorded benchmark. Acceptance probabilities can vary by position, and draft and verify passes compete for the same expert cache.
 
@@ -168,8 +179,9 @@ The separate field `verify_ready_rate` is computed only when a planner is attach
 $$
 \mathrm{reference\ coverage}=
 \frac{\sum_j|U_j\cap H_j|}{\sum_j|U_j|},
-\tag{7}
 $$
+
+<p align="right">(7)</p>
 
 where $U_j$ is that bounded reference set and $H_j$ the hot set. It does not enumerate all experts subsequently selected by verification. In window mode, this instrumentation does not run; its initialized zero is **not a measured zero readiness rate**. [Exact instrumentation](../chronos/mlx/inference.py#L599)
 

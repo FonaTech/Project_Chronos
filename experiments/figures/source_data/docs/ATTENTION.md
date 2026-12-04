@@ -6,7 +6,7 @@ A standard attention block stores $H \cdot d_h$ bytes per token in its KV
 cache; for $H = 16$ and $d_h = 64$ that is 1 KiB per token per layer. MLA
 replaces the per-head projections with a low-rank factorisation
 $W = W^\mathrm{up} W^\mathrm{down}$ and stores only the latent state
-$W^\mathrm{down} x \in \mathbb{R}^{d_\ell}$; the cache is $d_\ell$ bytes
+$W^\mathrm{down} x \in ℝ^{d_\ell}$; the cache is $d_\ell$ bytes
 per token per layer, where $d_\ell \ll H \cdot d_h$ (we use $d_\ell = 96$
 at $H = 16, d_h = 64$).
 
@@ -16,12 +16,13 @@ Let $d_\ell$ be the latent dimension and $d_r$ the RoPE head dimension.
 
 $$
 \begin{aligned}
-c^{KV}_t &= W_{DKV}\thinspace x_t \in \mathbb{R}^{d_\ell}, & \text{cached}\\
-c^{Q}_t  &= W_{DQ}\thinspace x_t  \in \mathbb{R}^{d_\ell}, & \text{per step} \\
-k^C_t    &= W_{UK} c^{KV}_t \in \mathbb{R}^{H \cdot d_h}, \\
-v_t      &= W_{UV} c^{KV}_t \in \mathbb{R}^{H \cdot d_h}, \\
-q^C_t    &= W_{UQ} c^{Q}_t  \in \mathbb{R}^{H \cdot d_h}, \\
-k^R_t    &= \mathrm{RoPE}(W_{KR} x_t), \quad q^R_t = \mathrm{RoPE}(W_{QR} c^Q_t),
+c^{KV}_t &= W_{DKV}\thinspace x_t \in ℝ^{d_\ell}, & \text{cached}\\
+c^{Q}_t  &= W_{DQ}\thinspace x_t  \in ℝ^{d_\ell}, & \text{per step} \\
+k^C_t    &= W_{UK} c^{KV}_t \in ℝ^{H \cdot d_h}, \\
+v_t      &= W_{UV} c^{KV}_t \in ℝ^{H \cdot d_h}, \\
+q^C_t    &= W_{UQ} c^{Q}_t  \in ℝ^{H \cdot d_h}, \\
+k^R_t    &= \mathrm{RoPE}(W_{KR} x_t),\\
+q^R_t &= \mathrm{RoPE}(W_{QR} c^Q_t),
 \end{aligned}
 $$
 
