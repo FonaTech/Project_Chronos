@@ -200,7 +200,7 @@ flowchart LR
     end
 ```
 
-*Figure A4. Expanded and absorbed MLA algebra. Equations A8–A9 move linear maps without changing the real-arithmetic attention definition. The rotary score remains present. Both paths retain the original scale $1/\sqrt{d_h}$; using the enlarged latent-plus-rotary width to rescale scores would change the model. MLA, multi-head latent attention.*
+*Figure A4. Expanded and absorbed MLA algebra. Equations A8–A9 move linear maps without changing the real-arithmetic attention definition. The rotary score remains present. Both paths retain the original scale $`1/\sqrt{d_h}`$; using the enlarged latent-plus-rotary width to rescale scores would change the model. MLA, multi-head latent attention.*
 
 Code: [Torch absorbed path](../chronos/model/hybrid_attention.py#L249) and [MLX absorbed path](../chronos/mlx/attention.py#L333). Floating-point summation order and kernel support can produce numerical differences. Backend-specific tests, dtype and tolerance should accompany any exactness statement.
 

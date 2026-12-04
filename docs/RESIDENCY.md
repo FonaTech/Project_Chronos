@@ -74,11 +74,11 @@ At each access, the planner knows the current dispatch ordinal $a$. For expert $
 
 The store chooses the largest eviction key among eligible candidates. The demand score obeys
 
-$$
+```math
 s_i^{(t+1)}=\rho s_i^{(t)}+\mathbf 1\{i\text{ was used in forward }t\},
 \qquad 0\leq\rho<1.
 \tag{2}
-$$
+```
 
 This is an exponentially weighted usage indicator per forward, not a learned probability. The rule and actual tuple order are in [the planner](../chronos/residency_planner.py#L98).
 
@@ -134,10 +134,10 @@ The source is [the FLORES+ residency JSON](../reports/residency_20261107/bench_r
 
 The planned mode reduces the demand count by
 
-$$
+```math
 1-\frac{4438}{6876}\approx35.46\%,
 \tag{6}
-$$
+```
 
 while the recorded throughput changes from 23.17 to 22.47 tokens/s. These data support fewer synchronous demand events in this configuration; they do not show an end-to-end speedup over plain mode.
 

@@ -89,11 +89,11 @@ Chunked CE avoids full vocabulary logits in the selected training-loss path. Oth
 
 For a query at absolute position $q$, causal attention permits key positions $k\leq q$. SWA adds $k>q-W$, where $W$ is the window. Optional document masking adds equality of document IDs:
 
-$$
+```math
 A_{qk}=\mathbf 1\{k\leq q\}
 \mathbf 1\{k>q-W\}\mathbf 1\{\mathrm{doc}(q)=\mathrm{doc}(k)\}.
 \tag{5}
-$$
+```
 
 The window and document factors are omitted when disabled. Chronos blocks **queries**, then invokes the fused scaled-dot-product attention kernel over each block's visible key span. It does not implement a separate online softmax over independently normalized key chunks. [Mask construction](../chronos/mlx/blockwise_attention.py#L25), [fused call](../chronos/mlx/blockwise_attention.py#L48)
 
@@ -122,11 +122,11 @@ For batch $B$, query heads $H_q$ and head width $d_h$, the leading full-causal a
 
 For the implemented SWA block span, a corresponding work estimate is
 
-$$
+```math
 O\left(\frac{T}{c}\,BH_q\,c(W+c)d_h\right)
 =O\left(BH_qT(W+c)d_h\right).
 \tag{7}
-$$
+```
 
 Its score working set is approximately $O(BH_qc(W+c))$. This explains why a larger block can improve one global MLA layer yet hurt a mixed model's SWA layers. These are implementation-level complexity estimates; fused kernels and allocator behavior determine measured peaks. The source serializes output dependencies and checkpoints attention blocks. [Dependencies](../chronos/mlx/blockwise_attention.py#L76)
 
@@ -165,7 +165,7 @@ flowchart TB
 
 `activation_checkpointing=True` enables the outer recomputation mechanism during training without incoming cache. `recompute_scope="block"` applies `recompute_policy` to selected blocks; its policies are `all`, `mla`, `swa` and `alternate`. Both PyTorch and MLX support `recompute_scope="mlp"` to recompute the feed-forward region. These are fields, rather than separate `recompute_block` and `recompute_mlp` booleans. [Scope implementation](../chronos/mlx/model.py#L126), [block selection](../chronos/mlx/model.py#L238)
 
-Sparse expert dispatch can also chunk flattened tokens with `moe_chunk_tokens`. In the MLX training path, each dispatch chunk is checkpointed, reducing the lifetime of gate/up activations of approximate shape $[ck,d_e]$, where $k$ is routed top-$k$ and $d_e$ expert intermediate width. Router outputs and final sequence tensors still exist outside this working set. [MoE chunking](../chronos/mlx/moe.py#L143)
+Sparse expert dispatch can also chunk flattened tokens with `moe_chunk_tokens`. In the MLX training path, each dispatch chunk is checkpointed, reducing the lifetime of gate/up activations of approximate shape $[ck,d_e]$, where $`k`$ is routed top-$`k`$ and $d_e$ expert intermediate width. Router outputs and final sequence tensors still exist outside this working set. [MoE chunking](../chronos/mlx/moe.py#L143)
 
 ## 6. What the recorded experiment establishes
 

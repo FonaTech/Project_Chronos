@@ -69,10 +69,10 @@ The supported shallow/full cache layout must be depth independent. `shared_first
 
 At proposal position $i$, let $d_i$ be the shallow proposal and $p_i$ the full-depth distribution conditioned on the committed prefix and all previously accepted proposals. Greedy verification accepts while
 
-$$
+```math
 d_i=\mathop{\mathrm{arg\,max}}\limits_{v}p_i(v).
 \tag{1}
-$$
+```
 
 At the first disagreement, the verifier emits its own argmax and discards later proposals. Therefore, the emitted prefix matches full-depth greedy decoding when verification computes the same target function, causal masks, positions and cache states. [Greedy branch](../chronos/runtime/speculative.py#L192)
 
@@ -80,7 +80,7 @@ The condition matters in a lazy model. A verifier using approximate shared fallb
 
 ### Rejection sampling derivation
 
-For sampled generation, let $q(v)$ be the normalized draft distribution and $p(v)$ the normalized full-depth target distribution at the same accepted context. The code applies temperature, top-$k$ and nucleus filtering before normalization. These filters define the target distribution being preserved. [Probability construction](../chronos/runtime/speculative.py#L87)
+For sampled generation, let $q(v)$ be the normalized draft distribution and $p(v)$ the normalized full-depth target distribution at the same accepted context. The code applies temperature, top-$`k`$ and nucleus filtering before normalization. These filters define the target distribution being preserved. [Probability construction](../chronos/runtime/speculative.py#L87)
 
 A token $v\sim q$ is accepted with probability
 

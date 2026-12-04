@@ -87,11 +87,11 @@ Top-k indices are discrete; Chronos does not apply a straight-through estimator 
 
 Selected-score normalization has an important consequence. Ignoring the small denominator safeguard,
 
-$$
+```math
  a_i=\frac{e^{z_i}}{\sum_{j\in I}e^{z_j}},\qquad
  \frac{\partial r}{\partial z_j}
  =\begin{cases}a_j(E_j-r),&j\in I,\\0,&j\notin I.\end{cases}
-$$
+```
 
 The full-softmax denominator cancels. Without selected-score normalization,
 
@@ -118,11 +118,11 @@ flowchart TD
 
 For $N$ token rows in one dispatch, define
 
-$$
+```math
  f_i=\frac1N\sum_{n=1}^{N}\mathbf1\{i\in I_n\},\qquad
  P_i=\frac1N\sum_{n=1}^{N}g_{n,i},\qquad
  L_{\mathrm{bal}}=E\sum_{i=1}^{E}f_iP_i.
-$$
+```
 
 Here $\sum_i f_i=k$, while $\sum_iP_i=1$. Uniform selection and uniform importance therefore give $L_{\mathrm{bal}}=k$, **not one**, under this normalization. This reference value is not a general lower-bound theorem. The Torch implementation averages one-hot selections over token rows, retains the selected-position axis and sums that axis in the loss. [Dispatch loss](../chronos/model/moe_chronos.py#L238), [MLX counterpart](../chronos/mlx/training/trainer.py#L420).
 
@@ -173,7 +173,7 @@ These meanings are enforced by [configuration validation](../chronos/model/confi
 
 ## 6. Missing routed experts: the shared branch is still present
 
-Let $A_i\in\{0,1\}$ indicate whether the selected expert can actually execute now. In a fallback-capable path, define
+Let $`A_i\in\{0,1\}`$ indicate whether the selected expert can actually execute now. In a fallback-capable path, define
 
 $$
  \widetilde E_i(h)=A_iE_i(h)+(1-A_i)s(h),\qquad
@@ -206,17 +206,17 @@ flowchart TD
 
 The output perturbation relative to exact routed computation is
 
-$$
+```math
  y_{\mathrm{fallback}}-y_{\mathrm{exact}}
  =\sum_{i\in I:A_i=0}a_i\,[s(h)-E_i(h)].
-$$
+```
 
 Consequently,
 
-$$
+```math
  \|y_{\mathrm{fallback}}-y_{\mathrm{exact}}\|
  \le\sum_{i\in I:A_i=0}a_i\|s(h)-E_i(h)\|.
-$$
+```
 
 This algebraic inequality is useful for interpreting missing routing mass. It is **not a numerical quality guarantee**: no bound on the expert discrepancies is established here. A wrong prefetch can therefore affect output quality under fallback, even though the lookahead head is not directly added to logits.
 

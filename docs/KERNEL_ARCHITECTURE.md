@@ -92,7 +92,7 @@ $$
 
 Its three matrices contain $3dm$ weights. Dense and expert intermediate widths are separate configuration fields. There is no general requirement that either equals $4d$.
 
-For routed expert probabilities $p=\mathrm{softmax}_{\mathrm{FP32}}(W_r h)$, let $I$ be the selected top-$k$ set. The normal fully available MoE path is
+For routed expert probabilities $p=\mathrm{softmax}_{\mathrm{FP32}}(W_r h)$, let $I$ be the selected top-$`k`$ set. The normal fully available MoE path is
 
 $$
 M(h)=\sum_{i\in I}a_iE_i(h)+\bar S(h),\qquad
@@ -135,11 +135,11 @@ If conditioning and cached context are fixed, a single group update has the expl
 
 For fixed $c,\mathcal K$ and an $L_F$-Lipschitz block, the triangle inequality gives
 
-$$
+```math
 \|\Phi(x)-\Phi(y)\|
 \le\bigl(|1-\alpha|+|\alpha|L_F\bigr)\|x-y\|.
 \tag{K.6}
-$$
+```
 
 A bound below one is sufficient for contraction under these assumptions. Bounding $\alpha$ alone does not certify the block's Lipschitz constant. [THEORY.md](THEORY.md) develops the derivation and its limits; [LOOP_DEPTH.md](LOOP_DEPTH.md) keeps step-matched and wall-time-matched evidence separate.
 
@@ -199,12 +199,12 @@ in bounded decode. A shared prefill view can be longer than the retained cache. 
 
 *Figure K3. Routing-locality mechanism. The shared branch and selected routed experts receive hidden states independently. The optional loss encourages within-stream cluster concentration and across-stream diversity over a fixed expert-ID partition. Node positions are illustrative, not measured high-dimensional embeddings. An offline coactivation graph supplies a separate optional layout route.*
 
-Define expert-to-cluster membership $A_{i,c}\in\{0,1\}$. Aggregate routing probabilities over tokens and dispatches within a stream unit $w$:
+Define expert-to-cluster membership $`A_{i,c}\in\{0,1\}`$. Aggregate routing probabilities over tokens and dispatches within a stream unit $w$:
 
-$$
+```math
 p(c\mid w)=\sum_i A_{i,c}\,\mathrm{mean}_{(t,v)\in w}p_{t,v,i}.
 \tag{K.9}
-$$
+```
 
 Here $v$ indexes actual dispatches, including recurrent calls. A window objective uses the mutual information
 
@@ -258,7 +258,7 @@ $$
 \tag{K.11}
 $$
 
-If $\|\bar S(h)-E_i(h)\|\le D(h)$ for the missed experts, then its norm is bounded by $D(h)\sum_{i\in J}|a_i|$. The code does not enforce a uniform $D(h)$ or translate this local bound into a validation-CE guarantee. [MOE_ROUTING.md](MOE_ROUTING.md) and [LAZY_EXPERTS.md](LAZY_EXPERTS.md) specify the dispatch and loading paths.
+If $`\|\bar S(h)-E_i(h)\|\le D(h)`$ for the missed experts, then its norm is bounded by $D(h)\sum_{i\in J}|a_i|$. The code does not enforce a uniform $D(h)$ or translate this local bound into a validation-CE guarantee. [MOE_ROUTING.md](MOE_ROUTING.md) and [LAZY_EXPERTS.md](LAZY_EXPERTS.md) specify the dispatch and loading paths.
 
 ### Backend distinctions
 

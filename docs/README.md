@@ -11,7 +11,7 @@ Start with [the overview](OVERVIEW.md), then follow [the integrated kernel chapt
 | Block interior | Expert communities | SSD kernel |
 |---|---|---|
 | ![Four supported block configurations](assets/arch/chronos_block_interior.png) | ![Routed and shared experts under a fixed partition](assets/arch/chronos_expert_communities.png) | ![Cluster-aware selective paging](assets/arch/chronos_ssd_kernel.png) |
-| MLA/SWA × dense/MoE configuration variants; every block is a two-sublayer Pre-Norm residual module. See [KERNEL_ARCHITECTURE.md §2](KERNEL_ARCHITECTURE.md#2-every-full-block-contains-attention-and-an-mlp) and [ATTENTION.md](ATTENTION.md). | Routed experts selected by a top-$k$ softmax, shared experts always on, cluster-locality objective `1 − I(w;c)/log N_c`. See [MOE_ROUTING.md](MOE_ROUTING.md) and [CLUSTER_LOCALITY.md](CLUSTER_LOCALITY.md). | Cluster-packed `.ctsr` pages, bounded prefetch queue, LRU and planned eviction, `on_demand` vs `sync_on_demand` cold-miss policies. See [RESIDENCY.md](RESIDENCY.md) and [LAZY_EXPERTS.md](LAZY_EXPERTS.md). |
+| MLA/SWA × dense/MoE configuration variants; every block is a two-sublayer Pre-Norm residual module. See [KERNEL_ARCHITECTURE.md §2](KERNEL_ARCHITECTURE.md#2-every-full-block-contains-attention-and-an-mlp) and [ATTENTION.md](ATTENTION.md). | Routed experts selected by a top-$`k`$ softmax, shared experts always on, cluster-locality objective `1 − I(w;c)/log N_c`. See [MOE_ROUTING.md](MOE_ROUTING.md) and [CLUSTER_LOCALITY.md](CLUSTER_LOCALITY.md). | Cluster-packed `.ctsr` pages, bounded prefetch queue, LRU and planned eviction, `on_demand` vs `sync_on_demand` cold-miss policies. See [RESIDENCY.md](RESIDENCY.md) and [LAZY_EXPERTS.md](LAZY_EXPERTS.md). |
 
 ## Reading routes
 

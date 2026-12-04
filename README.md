@@ -10,7 +10,7 @@
 
 ![Chronos forward stack: embedding, prelude, recurrent region and coda, with separate input and output lanes](docs/assets/arch/chronos_forward_stack.png)
 
-*Chronos forward stack. The embedding lookup feeds a prelude of $P$ blocks, a recurrent region of $G$ blocks run $R$ times with conditioning, and a coda of $C$ blocks, then a tied LM head. Prefetch, lookahead and expert residency hang off the recurrent region.*
+*Chronos forward stack. The embedding lookup feeds a prelude of $`P`$ blocks, a recurrent region of $`G`$ blocks run $`R`$ times with conditioning, and a coda of $`C`$ blocks, then a tied LM head. Prefetch, lookahead and expert residency hang off the recurrent region.*
 
 ---
 

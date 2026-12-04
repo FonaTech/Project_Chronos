@@ -18,10 +18,10 @@ This distinction gives the mechanism three separate objects:
 
 Let $E$ be the routed-expert count and $N_c$ the number of clusters. Membership is
 
-$$
+```math
  \pi:\{0,\ldots,E-1\}\longrightarrow\{0,\ldots,N_c-1\},\qquad
  M_{e,c}=\mathbf1\{\pi(e)=c\}.
-$$
+```
 
 The current training path obtains $M$ from `training_clusters(config)`. It splits expert IDs into contiguous, near-equal groups. The cluster count is the explicit positive `cluster_locality_clusters`, or otherwise
 
@@ -87,7 +87,7 @@ $$
          \log\frac{p(c\mid w)}{\bar p_c}.
 $$
 
-The second expression is the weighted mean of $D_{\mathrm{KL}}(p(C\mid w)\|\bar p)$. It is nonnegative for valid probability distributions. Since $I(W;C)\le H(C)\le\log N_c$,
+The second expression is the weighted mean of $`D_{\mathrm{KL}}(p(C\mid w)\|\bar p)`$. It is nonnegative for valid probability distributions. Since $I(W;C)\le H(C)\le\log N_c$,
 
 $$
  L_{\mathrm{cl}}=1-\frac{I(W;C)}{\log N_c}
@@ -282,20 +282,20 @@ The $\lambda_{\mathrm{cl}}=0$ reference itself uses 7.45 distinct experts per to
 
 Let $p(\cdot\mid w)$ be the pooled cluster distribution of stream $w$ (sections 1 and 3) and $\bar p$ its weighted marginal. For a budget $B<N_c$,
 
-$$
+```math
  L_{\mathrm{budget}}=1-\frac{H(\bar p)}{\log N_c}+\sum_w\alpha_w\,S_B\!\left(p(\cdot\mid w)\right),\qquad
  S_B(p)=\sum_{c\notin\mathrm{top}_B(p)}p_c .
-$$
+```
 
 The ranking $\mathrm{top}_B$ is held fixed in the backward pass, so the spill term moves mass into a stream's $B$ heaviest clusters and leaves the split among them free. The loss is zero when the marginal is uniform and every stream stays within $B$ clusters. With $B\ge N_c$ only the balance term remains. `cluster_locality_budget=0` chooses $B=\lceil N_c/2\rceil$. [Torch](../chronos/model/temporal_loss.py#L87), [budget rule](../chronos/expert_clusters.py#L40).
 
 The dispatch mass keeps each dispatch's selected experts:
 
-$$
+```math
  \tilde Q_{t,v,e}=\frac{Q_{t,v,e}\,\mathbf1\{e\in\mathrm{top}_k(Q_{t,v})\}}{\sum_{e'\in\mathrm{top}_k(Q_{t,v})}Q_{t,v,e'}} .
-$$
+```
 
-With `cluster_input_detach=True`, each training dispatch records one more tensor, $\mathrm{softmax}(W_g\,\mathrm{sg}(x))$, where $\mathrm{sg}$ stops the gradient. Only the cluster term reads it, so this term changes $W_g$ and never $x$. Routing, the CE path and the other auxiliary terms still use the live router. The cost is one extra gate projection per training dispatch. [Torch record](../chronos/model/moe_chronos.py#L160), [MLX twin](../chronos/mlx/training/trainer.py#L358).
+With `cluster_input_detach=True`, each training dispatch records one more tensor, $`\mathrm{softmax}(W_g\,\mathrm{sg}(x))`$, where $\mathrm{sg}$ stops the gradient. Only the cluster term reads it, so this term changes $W_g$ and never $x$. Routing, the CE path and the other auxiliary terms still use the live router. The cost is one extra gate projection per training dispatch. [Torch record](../chronos/model/moe_chronos.py#L160), [MLX twin](../chronos/mlx/training/trainer.py#L358).
 
 A checkpoint saved before 0.3.5 has no `cluster_locality_objective` field. Loading it sets `"mutual_info"`, `"soft"` and `cluster_input_detach=False`, so continued training keeps the objective those weights were trained with unless the caller overrides the fields. [Backfill](../chronos/model/checkpoint.py#L208).
 

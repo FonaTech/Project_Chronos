@@ -16,8 +16,8 @@ Let $d_\ell$ be the latent dimension and $d_r$ the RoPE head dimension.
 
 $$
 \begin{aligned}
-c^{KV}_t &= W_{DKV}\, x_t \in \mathbb{R}^{d_\ell}, & \text{cached}\\
-c^{Q}_t  &= W_{DQ}\, x_t  \in \mathbb{R}^{d_\ell}, & \text{per step} \\
+c^{KV}_t &= W_{DKV}\thinspace x_t \in \mathbb{R}^{d_\ell}, & \text{cached}\\
+c^{Q}_t  &= W_{DQ}\thinspace x_t  \in \mathbb{R}^{d_\ell}, & \text{per step} \\
 k^C_t    &= W_{UK} c^{KV}_t \in \mathbb{R}^{H \cdot d_h}, \\
 v_t      &= W_{UV} c^{KV}_t \in \mathbb{R}^{H \cdot d_h}, \\
 q^C_t    &= W_{UQ} c^{Q}_t  \in \mathbb{R}^{H \cdot d_h}, \\
@@ -47,7 +47,7 @@ Only $c^{KV}_t$ and $k^R_t$ enter the cache. Configuration:
 The blockwise path (`attention_block_size`, 0.3.2a1) streams the query
 block by block and fuses softmax online (like FlashAttention). The KV
 tensor is materialised once in bf16; each query block builds a
-$B$-row$\times$block-length score panel in registers. Peak memory per
+$B$-row$`\times`$block-length score panel in registers. Peak memory per
 layer is bounded by
 
 $$

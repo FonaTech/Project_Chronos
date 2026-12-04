@@ -6,7 +6,7 @@ The operator definitions below follow the Chronos implementation. [KERNEL_ARCHIT
 
 ## 1. State, blocks and two kinds of residual
 
-Use $h\in\mathbb R^{B\times T\times d}$ for hidden states. The physical layer index is $\ell$. The recurrent group is $g\in\{0,\ldots,G-1\}$ and the repeat index is $r\in\{0,\ldots,R-1\}$. Prelude, recurrent and coda blocks occupy $P$, $G$ and $C$ physical positions.
+Use $h\in\mathbb R^{B\times T\times d}$ for hidden states. The physical layer index is $\ell$. The recurrent group is $`g\in\{0,\ldots,G-1\}`$ and the repeat index is $`r\in\{0,\ldots,R-1\}`$. Prelude, recurrent and coda blocks occupy $P$, $G$ and $C$ physical positions.
 
 A full pre-normalization block is the map $F_\ell$, not merely its residual increment:
 
@@ -62,10 +62,10 @@ For $R=1$, the backbone uses its ordinary physical-layer path. It bypasses recur
 
 Freeze the cache/context and the conditioning embeddings at $e,u$. Define the conditioned map $\overline F(h)=F(h+e+u;\mathcal K)$ and its residual field $v(h)=\overline F(h)-h$. Equation T3 then reduces to
 
-$$
+```math
 h_{r+1}=h_r+\alpha\,v(h_r).
 \tag{T4}
-$$
+```
 
 This is the forward Euler form for
 
@@ -93,9 +93,9 @@ In this subsection, $F$ denotes the frozen conditioned full-block map $\overline
 
 $$
 \begin{aligned}
-\|\Phi(x)-\Phi(y)\|
-&\le(1-\alpha)\|x-y\|+\alpha\|F(x)-F(y)\|\\
-&\le\left[(1-\alpha)+\alpha L_F\right]\|x-y\|.
+\lVert\Phi(x)-\Phi(y)\rVert
+&\le(1-\alpha)\lVert x-y\rVert+\alpha\lVert F(x)-F(y)\rVert\\
+&\le\left[(1-\alpha)+\alpha L_F\right]\lVert x-y\rVert.
 \end{aligned}
 \tag{T7}
 $$
@@ -253,7 +253,7 @@ $$
 \tag{T18}
 $$
 
-Only horizons $\mathcal J$ with available token pairs contribute. The implementation clamps predicted probabilities below at $10^{-9}$ before taking logs. For fixed detached $P$, soft-target cross-entropy equals $\mathrm{KL}(P\|Q)+H(P)$. The teacher entropy has no gradient through this loss, so its optimization direction matches forward KL.
+Only horizons $\mathcal J$ with available token pairs contribute. The implementation clamps predicted probabilities below at $10^{-9}$ before taking logs. For fixed detached $P$, soft-target cross-entropy equals $`\mathrm{KL}(P\|Q)+H(P)`$. The teacher entropy has no gradient through this loss, so its optimization direction matches forward KL.
 
 Padding and document-boundary handling depend on the active training path. This loss differs from classifying one cluster ID. Expert-to-page mapping occurs later in the runtime. Code: [lookahead_supervision_loss](../chronos/model/temporal_loss.py#L283).
 
@@ -267,7 +267,7 @@ Let $c_{j-1}=\sum_{i<j}w_i$, and let $j_{\min}$ be the effective minimum execute
 
 $$
 w_j=\begin{cases}
-0,&j<j_{\min},\\
+0,&j\lt j_{\min},\\
 1-c_{j-1},&\text{threshold crossed or final executed iteration},\\
 a_j,&\text{otherwise}.
 \end{cases}

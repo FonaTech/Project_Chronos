@@ -12,9 +12,9 @@ That architectural separation does not make prediction errors harmless. A wrong 
 
 Use $t$ for token position, $\delta$ for future token offset, $g$ for a recurrent physical group and $r$ for recurrent iteration. The future horizon is
 
-$$
+```math
 \delta\in\{1,\ldots,K\}.
-$$
+```
 
 Here $K$ denotes the `lookahead_steps` configuration value.
 
@@ -65,11 +65,11 @@ $$
 
 with bias-free matrices
 
-$$
+```math
  W_1\in\mathbb R^{m\times d},\qquad
  W_2\in\mathbb R^{E(K+1)G_{\mathrm{out}}\times m},\qquad
  G_{\mathrm{out}}=\begin{cases}G,&\text{layer-aware},\\1,&\text{otherwise}.\end{cases}
-$$
+```
 
 It uses **SiLU**, not a SwiGLU body, and one projection that is reshaped into offset/group slices. There is no current `lookahead.hidden=256` setting or collection of separately instantiated per-layer output modules. [Torch head](../chronos/model/lookahead_router.py#L31), [MLX head](../chronos/mlx/model.py#L37).
 
@@ -81,9 +81,9 @@ $$
 
 For the explicitly named bundled translation configuration, $d=384$, $m=96$, $E=36$, $K=2$ and $G_{\mathrm{out}}=4$. The derived count is
 
-$$
+```math
  P_{\mathrm{LA}}=384\times96+96\times36\times3\times4=78\,336.
-$$
+```
 
 These are configuration/algebraic counts, not measured latency or a claim that every 50M recipe has this shape. The matrix FMA count per input token has the same leading expression; SiLU, softmax, tensor handling and scheduling add work. [Named configuration](../demos/translation/models/chronos-enzh-50m-sft/config.json).
 
@@ -117,9 +117,9 @@ When predictions lack a group axis, teacher probabilities are averaged across ph
 
 Input detachment is a different decision:
 
-$$
+```math
  h_{\mathrm{LA}}=\begin{cases}\mathrm{sg}(h),&\text{input detach enabled},\\h,&\text{otherwise}.\end{cases}
-$$
+```
 
 `lookahead_input_detach` defaults to false. MLX applies the switch at the head call. In the reviewed Torch call sites, the flag is not consulted: changing it alone does not create a stopped-gradient input there. This is an implementation-parity boundary, not a feature that documentation can assume works identically. [Config](../chronos/model/config.py#L166), [MLX switch](../chronos/mlx/model.py#L269), [Torch call](../chronos/model/model_chronos.py#L492).
 
@@ -152,16 +152,16 @@ $$
 
 The loss averages valid token/group examples within each offset, then averages available offsets:
 
-$$
+```math
  L_{\mathrm{LA}}=\frac1{|\mathcal D|}\sum_{\delta\in\mathcal D}
-            \mathrm{mean}_{b,t,g:\,t+\delta<T}\ell_{b,t,g}^{(\delta)}.
-$$
+            \mathrm{mean}_{b,t,g:\,t+\delta\lt T}\ell_{b,t,g}^{(\delta)}.
+```
 
 Offsets with no valid pair are skipped. Expanding cross-entropy gives
 
-$$
+```math
  \ell=H(P)+D_{\mathrm{KL}}(P\|Q).
-$$
+```
 
 Because $P$ is detached, its entropy is constant with respect to the prediction branch. Minimizing this term therefore fits the teacher distribution without encouraging the teacher to chase its own prediction. For a prediction logit vector, the local derivative is $Q-P$. [Torch loss](../chronos/model/temporal_loss.py#L283), [MLX masked loss](../chronos/mlx/training/trainer.py#L469).
 
@@ -182,10 +182,10 @@ The division by $k$ is a constant for the selected setting. It gives a uniform p
 
 For a horizon of $K$ future tokens, define the target union
 
-$$
+```math
  U_{b,t,g,e}=\max_{1\le\delta\le K}\mathbf1\{e\in I_{b,t+\delta,g}\},\qquad
  \widehat Q_{b,t,g,e}=\max_{1\le\delta\le K}Q_{b,t,\delta,g,e}.
-$$
+```
 
 The implemented proxy is
 

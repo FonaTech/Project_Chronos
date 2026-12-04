@@ -10,7 +10,7 @@
 
 ![Chronos 前向栈：嵌入、prelude、recurrent 区（迭代执行）、coda，与独立的输入 / 输出通道](docs/assets/arch/chronos_forward_stack.png)
 
-*Chronos 前向栈。Embedding 查表之后是 $P$ 层 prelude、$G$ 层 recurrent 区（以条件化方式迭代 $R$ 次）、$C$ 层 coda，最后接 tied LM head。Prefetch、lookahead 与专家驻留均挂接在 recurrent 区。*
+*Chronos 前向栈。Embedding 查表之后是 $`P`$ 层 prelude、$`G`$ 层 recurrent 区（以条件化方式迭代 $`R`$ 次）、$`C`$ 层 coda，最后接 tied LM head。Prefetch、lookahead 与专家驻留均挂接在 recurrent 区。*
 
 ---
 

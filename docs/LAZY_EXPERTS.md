@@ -59,10 +59,10 @@ Torch replaces evicted experts with `LazyExpertPlaceholder` modules. Before disc
 
 `AsyncPrefetcher` owns a `queue.Queue`, not a deadline-priority queue. Each entry is a batch of expert IDs. `CacheManager` sets its capacity to
 
-$$
+```math
 Q_{\mathrm{batches}}=\max\left(1,\;2d\right).
 \tag{3}
-$$
+```
 
 Here $d$ denotes the `prefetch_depth` configuration value.
 
@@ -183,12 +183,12 @@ $$
 
 Thus
 
-$$
+```math
 \widetilde y-y=\sum_{i\in M}w_i\,[S(h)-E_i(h)].
 \tag{7}
-$$
+```
 
-The code neither zeros missing terms nor renormalizes the surviving experts after the miss. It keeps the always-on shared residual and substitutes shared output inside each missing weighted term. If no shared expert exists, the substitute is zero. Equation (7) also shows why low miss count alone is insufficient: the missing routing mass and the expert/shared discrepancy both matter. A bound such as $\|\widetilde y-y\|\leq\sum_{i\in M}w_i\|S-E_i\|$ is a mathematical consequence, not a measured quality guarantee.
+The code neither zeros missing terms nor renormalizes the surviving experts after the miss. It keeps the always-on shared residual and substitutes shared output inside each missing weighted term. If no shared expert exists, the substitute is zero. Equation (7) also shows why low miss count alone is insufficient: the missing routing mass and the expert/shared discrepancy both matter. A bound such as $`\|\widetilde y-y\|\leq\sum_{i\in M}w_i\|S-E_i\|`$ is a mathematical consequence, not a measured quality guarantee.
 
 ## 7. Budgets, observability and remaining work
 
