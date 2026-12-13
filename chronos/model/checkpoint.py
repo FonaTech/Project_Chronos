@@ -13,6 +13,7 @@ import glob
 import hashlib
 import json
 import os
+import zipfile
 from typing import Any, Iterable
 
 import torch
@@ -162,6 +163,7 @@ def save_checkpoint_config(
 ) -> str:
     cfg = config_to_dict(config)
     cfg.setdefault("use_moe", True)
+    cfg.setdefault("recurrent_accumulation", "float32")
     meta = {
         "checkpoint_format": "chronos_pth",
         "checkpoint_config_version": CHECKPOINT_CONFIG_VERSION,
@@ -190,11 +192,7 @@ def save_state_dict_with_config(
 ) -> str:
     os.makedirs(os.path.dirname(os.path.abspath(checkpoint_path)) or ".", exist_ok=True)
     paging = getattr(model, "_chronos_paged_training_controller", None)
-    if paging is not None:
-        # A complete checkpoint must never serialize zero-sized placeholders.
-        # The next paged forward reapplies the active residency budget.
-        paging.materialize_all()
-    state = model.state_dict()
+    state = paging.checkpoint_state_dict() if paging is not None else model.state_dict()
     if half:
         # ``half`` compacts FP32 weights to FP16 (the legacy release format).
         # Weights already in a 16-bit compute dtype keep it: BF16 -> FP16 would
@@ -232,6 +230,12 @@ def read_checkpoint_config(checkpoint_path: str) -> tuple[dict, str | None]:
             "layer_aware_lookahead": False,
             "layer_aware_cache": False,
         })
+    # Checkpoints written before FP32 recurrence combined hidden vectors in
+    # the model dtype. Changing that rounding can change top-k decisions.
+    cfg.setdefault("recurrent_accumulation", "model")
+    cfg.setdefault("embedding_scale", 1.0)
+    cfg.setdefault("lambda_lookahead_current", 0.0)
+    cfg.setdefault("lambda_page_budget", 0.0)
     if "lambda_cluster_locality" not in cfg:
         # Saved before the cluster-locality field existed: those weights were
         # trained without the constraint (the field defaults on since 0.3.1).
@@ -262,8 +266,11 @@ def read_project_config(config_path: str | None = None) -> tuple[dict, str | Non
     return {}, None
 
 
-def _state_dict_from_checkpoint(checkpoint_path: str, map_location="cpu") -> dict:
-    sd = torch.load(checkpoint_path, map_location=map_location)
+def _state_dict_from_checkpoint(checkpoint_path: str, map_location="cpu", *, mmap=False) -> dict:
+    # Map modern torch.save archives privately. Legacy pickle files cannot be mapped.
+    mapped = (mmap and str(map_location) == "cpu" and isinstance(checkpoint_path, (str, os.PathLike))
+              and zipfile.is_zipfile(checkpoint_path))
+    sd = torch.load(checkpoint_path, map_location=map_location, mmap=mapped)
     if isinstance(sd, dict) and "model" in sd and isinstance(sd["model"], dict):
         sd = sd["model"]
     if not isinstance(sd, dict):
@@ -274,7 +281,7 @@ def _state_dict_from_checkpoint(checkpoint_path: str, map_location="cpu") -> dic
 def sniff_checkpoint_config(checkpoint_path: str, map_location="cpu") -> dict:
     if not checkpoint_path or not os.path.exists(checkpoint_path):
         return {}
-    sd = _state_dict_from_checkpoint(checkpoint_path, map_location=map_location)
+    sd = _state_dict_from_checkpoint(checkpoint_path, map_location=map_location, mmap=True)
     out: dict[str, Any] = {}
 
     embed = sd.get("model.embed_tokens.weight")
@@ -406,19 +413,18 @@ def config_dict_for_checkpoint(
                 cfg.update(sniffed)
                 sources.append(f"{checkpoint_path} (tensor shapes)")
 
-    # How the weights were trained is a property of the checkpoint: a project
-    # config must not fill it in (0.0 would otherwise count as "missing").
-    trained = {k: cfg[k] for k in ("lambda_cluster_locality", "cluster_input_detach", "cluster_locality_budget")
-               if cfg.get(k) is not None}
+    # False and zero are explicit model choices (e.g. no recurrence,
+    # no shared experts, no K=0 supervision). Only overrides may replace
+    # them. A project config fills missing fields and auto-sized widths.
     project_cfg, project_path = read_project_config(project_config_path)
     if project_cfg:
         for key, value in project_cfg.items():
             if key not in VALID_CHRONOS_CONFIG_KEYS:
                 continue
-            if key not in cfg or cfg.get(key) in (None, "", 0):
+            if cfg.get(key) in (None, "") or (key in ("moe_intermediate_size", "intermediate_size")
+                                               and cfg[key] == 0):
                 cfg[key] = value
         sources.append(project_path or project_config_path or "chronos_config.json")
-        cfg.update(trained)
 
     if overrides:
         for key, value in overrides.items():
@@ -466,8 +472,8 @@ def chronos_config_from_checkpoint(
     return ChronosConfig(**cfg), sources
 
 
-def load_checkpoint_state_dict(checkpoint_path: str, map_location="cpu") -> dict:
-    return _state_dict_from_checkpoint(checkpoint_path, map_location=map_location)
+def load_checkpoint_state_dict(checkpoint_path: str, map_location="cpu", *, mmap=False) -> dict:
+    return _state_dict_from_checkpoint(checkpoint_path, map_location=map_location, mmap=mmap)
 
 
 def load_state_dict_controlled(

@@ -8,6 +8,7 @@ the server instance changes. API clients without the browser header still work.
 from __future__ import annotations
 
 import json
+from functools import wraps
 from pathlib import Path
 import uuid
 
@@ -123,5 +124,19 @@ def event_contract_app_kwargs(blocks):
     contract = getattr(blocks, "chronos_event_contract", None)
     if contract is None:
         return {}
+    # Some Gradio 5 builds leave JSON outputs as Pydantic root models.
+    # Their HTTP response then stringifies a tuned config as "root={...}".
+    # Unwrap only after Gradio has handled its own state and file caching.
+    from gradio import data_classes
+    json_model = getattr(data_classes, "JsonData", None)
+    original = getattr(blocks, "postprocess_data", None)
+    if json_model is not None and original and not getattr(original, "_chronos_json", False):
+        @wraps(original)
+        async def postprocess_data(*args, **kwargs):
+            values = await original(*args, **kwargs)
+            return [v.model_dump() if isinstance(v, json_model) else v for v in values]
+
+        postprocess_data._chronos_json = True
+        blocks.postprocess_data = postprocess_data
     from starlette.middleware import Middleware
     return {"middleware": [Middleware(UIEventContractMiddleware, contract=contract)]}

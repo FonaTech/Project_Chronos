@@ -35,7 +35,19 @@ class LookaheadRouter(nn.Module):
             nn.Linear(max(1, H // 4), self.num_experts * K * (self.num_groups if self.layer_aware else 1), bias=False),
         )
 
-    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    def current(self, token_embeddings: torch.Tensor) -> torch.Tensor:
+        """Current-token forecast from the sampled id alone, before the prelude."""
+        units = token_embeddings.detach().float()
+        units = units * torch.rsqrt(units.square().mean(-1, keepdim=True) + 1e-6)
+        hidden = self.proj[1](self.proj[0](units.to(token_embeddings.dtype)))
+        groups = self.num_groups if self.layer_aware else 1
+        weight = self.proj[2].weight[:groups * self.num_experts]
+        scores = F.linear(hidden, weight).float()
+        if self.layer_aware:
+            scores = scores.reshape(*scores.shape[:-1], groups, self.num_experts)
+        return scores.softmax(-1)
+
+    def forward(self, hidden_states: torch.Tensor, token_embeddings=None) -> torch.Tensor:
         # hidden_states: [B, S, H]
         B, S, H = hidden_states.shape
         K = self.lookahead_steps + 1
@@ -44,7 +56,10 @@ class LookaheadRouter(nn.Module):
             logits = logits.view(B, S, K, self.num_groups, self.num_experts)
         else:
             logits = logits.view(B, S, K, self.num_experts)
-        return F.softmax(logits, dim=-1)                     # [B, S, K, E]
+        probs = F.softmax(logits, dim=-1)
+        if token_embeddings is not None:
+            probs = torch.cat((self.current(token_embeddings).unsqueeze(2), probs[:, :, 1:].float()), dim=2)
+        return probs
 
     def predict_next_experts(
         self,

@@ -54,9 +54,15 @@ async function refreshEstimate(host, form) {
       tile(t("config.ram"), bytes(m.ram_estimate_bytes)),
       tile(t("config.ssd"), bytes(m.ssd_estimate_bytes)),
       tile(t("config.kv"), bytes(m.kv_cache_bytes)),
+      tile(t("config.unified_inference"), bytes(m.unified_inference_bytes)),
       tile(t("config.train_state"), bytes(m.training_state_bytes)),
+      tile(t("config.mlx_resident"), bytes(m.mlx_resident_training_bytes)),
+      tile(t("config.mlx_write"), bytes(m.mlx_paged_bytes_per_update)),
       tile(t("config.tps"), num(e.decode_tps_estimate, 0))),
     h("p", { class: "note", text: t("config.estimate_note") }));
+    if (m.ram_budget_below_page) {
+      host.append(h("p", { class: "error", text: t("config.min_page") + " " + bytes(m.expert_page_bytes) }));
+    }
   } catch (err) {
     if (err instanceof ApiError && err.status === 422) {
       markErrors(form, err.fields, { scroll: false });

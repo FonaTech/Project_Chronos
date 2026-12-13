@@ -23,6 +23,8 @@ flowchart LR
   W --> R
 ```
 
+[九张架构图及中文图注](assets/arch/captions.md)给出了各条路径。核对持久存储时，可从[潜在注意力图](assets/arch/chronos_latent_attention.svg)追踪写入。核对训练时，可从[共享梯度图](assets/arch/chronos_shared_gradients.svg)追踪各轮的反向贡献。[0.3.7 实验报告](../reports/recurrent_training_20261213/README_zh.md)列出了开发集和读盘实测结果。
+
 建议先读 [OVERVIEW](OVERVIEW.md) 和 [KERNEL_ARCHITECTURE](KERNEL_ARCHITECTURE.md)，再用 [SYMBOLS](SYMBOLS.md) 核对张量轴。不要把“未来 token”轴误读为“下一层”轴，也不要把循环迭代当成新的物理参数层。
 
 ## 2. 理论推导要带成立条件
@@ -60,7 +62,7 @@ $$
 
 `on_demand` 的冷缺页可能在当前派发中使用 shared fallback。`sync_on_demand` 则等待准确专家加载。前者需要测量近似误差；后者仍需验证缓存和执行数值是否与全驻留路径一致。
 
-Torch 可以在读取前筛选页。当前 MLX 聚落路径可能先物化整簇再做受限缓存准入。因此，缓存容量上限不自动等于进程瞬时内存上限。具体条件见 [LAZY_EXPERTS](LAZY_EXPERTS.md) 与 [RESIDENCY](RESIDENCY.md)。
+Torch 在读取张量前筛选页。MLX 优先选择目标专家，并按空闲槽位限制相邻专家的求值。驻留张量、进程峰值和系统读盘量需要分别测量。参见[页面读取](LAZY_EXPERTS.md)、[驻留策略](RESIDENCY.md)与 [0.3.7 实测](../reports/recurrent_training_20261213/README_zh.md)。
 
 ## 5. 读实验时先问“固定了什么”
 
@@ -73,4 +75,3 @@ Residency 基准中的 `verify_ready_rate` 是 planner 参考集合的热驻留�
 Markdown 正文包含 Mermaid 源码与数学公式。流程图的 SVG 副本位于 `assets/mermaid/`。矢量图可单独打开并放大；定量图的读数以原尺寸图片、矢量文件和对应 JSON 为准。
 
 已有证据仍有边界：部分实验只有单一种子，部分长上下文测试只有少量训练步骤，若干单层内存数据缺原始测量记录。文档把这些列为需要补充的验证，不将它们改写为新结论。
-

@@ -196,7 +196,7 @@ def _lazy_generate(path, tmp_path, opts, n=16, **gen):
         engine.stop()
 
 
-@pytest.mark.parametrize("residency", ["planned", "window"])
+@pytest.mark.parametrize("residency", ["planned", "window", "forecast"])
 def test_mlx_lazy_engine_adapts_paging_and_matches_full_memory_greedy(tmp_path, residency):
     pytest.importorskip("mlx.core")
     mx, previous = _mlx_cpu()

@@ -19,8 +19,20 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .config import ChronosConfig
-from .kv_quant import kv_read, kv_store, resolve_kv_cache_dtype
+from .kv_quant import kv_read, kv_store, kv_tail, resolve_kv_cache_dtype
 from .precision_ops import DocumentMask, RMSNorm, apply_rope, attention, build_attention_mask, causal_allowed, causal_attention, rope_tables
+
+
+def _share_kv(k, v, training):
+    """Accumulate writer and reader adjoints at the same FP32 node.
+
+    The returned pair is transient. Neither attention operands nor the
+    persistent decoding cache need a higher storage precision.
+    """
+    if not training or not torch.is_grad_enabled() or k.dtype not in (torch.bfloat16, torch.float16):
+        return k, v, (k, v)
+    sk, sv = k.float(), v.float()
+    return sk.to(k.dtype), sv.to(v.dtype), (sk, sv)
 
 
 class _RopeTables:
@@ -171,9 +183,9 @@ class MLAAttention(_RopeTables, nn.Module):
         ``(c_kv, k_rope)`` (post-RoPE rope keys ``[B, T, nKV, rope_dim]``);
         either tensor may be a :class:`QuantizedKV` when ``kv_cache_dtype``
         is ``int8``.  ``kv_override`` is the shared-KV recurrent contract:
-        the same tuple (always in the compute dtype) returned by iteration
-        zero with ``return_shared_kv=True``; it already contains this chunk,
-        so queries come from ``x`` while keys/values are re-read.
+        iteration zero returns the latent and rotated keys for this chunk.
+        The shared tuple may also include projected K and V. During training
+        this temporary pair sums reader gradients in FP32.
         """
         B, S, _ = x.shape
         del position_embeddings          # layer-owned FP32 tables (rope_layout aware)
@@ -237,10 +249,13 @@ class MLAAttention(_RopeTables, nn.Module):
             else:
                 if kv_override is not None and len(kv_override) == 4:
                     keys, values = kv_override[2:]
+                    if self.training:
+                        keys, values = keys.to(q_nope.dtype), values.to(q_nope.dtype)
                 else:
                     keys, values = self._expand_kv(c_kv_full[:, None], k_rope.transpose(1, 2))
                 if return_shared_kv and share_projected:
-                    shared_kv = (c_kv_full, k_rope, keys, values)
+                    keys, values, projected = _share_kv(keys, values, self.training)
+                    shared_kv = (c_kv_full, k_rope, *projected)
             q = torch.cat([q_nope, q_rope], dim=-1)
             out = causal_attention(q.transpose(1, 2), keys, values, window=None,
                                    attention_mask=attention_mask, block_size=block, dropout_p=dropout_p,
@@ -380,6 +395,8 @@ class SlidingWindowAttention(_RopeTables, nn.Module):
                 xv = torch.cat([kv_read(past_key_value[1], xv.dtype), xv], dim=1)
         else:
             xq = apply_rope(xq, cos_s, sin_s)
+            if self.training:
+                xk, xv = xk.to(xq.dtype), xv.to(xq.dtype)
 
         # Keep full keys for this chunk's queries, then bound the persistent
         # cache. Track absolute positions after eviction for correct RoPE.
@@ -390,12 +407,12 @@ class SlidingWindowAttention(_RopeTables, nn.Module):
             prev = past_key_value if past_key_value is not None else (None, None)
             qk = kv_store(new_k, prev[0], True, self.kv_group)
             qv = kv_store(new_v, prev[1], True, self.kv_group)
-            if keep is not None:
-                qk, qv = qk[:, max(0, qk.shape[1] - keep):], qv[:, max(0, qv.shape[1] - keep):]
-            past_kv = (qk, qv, past_len + S)
+            past_kv = (kv_tail(qk, keep), kv_tail(qv, keep), past_len + S)
         elif use_cache:
-            past_kv = (xk, xv, past_len + S) if keep is None else (xk[:, -keep:], xv[:, -keep:], past_len + S)
-        shared_kv = (xk, xv, past_len + S)
+            past_kv = (kv_tail(xk, keep), kv_tail(xv, keep), past_len + S)
+        if return_shared_kv:
+            xk, xv, projected = _share_kv(xk, xv, self.training)
+            shared_kv = (*projected, past_len + S)
 
         out = causal_attention(xq.transpose(1, 2), xk.transpose(1, 2), xv.transpose(1, 2),
                                window=self.window_size, attention_mask=attention_mask,

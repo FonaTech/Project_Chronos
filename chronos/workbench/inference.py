@@ -321,26 +321,22 @@ def _run_torch_inference(backend: str, model_cfg, model_path_val: str, token_ids
     setup_t0 = time.monotonic()
     setup_mem0 = _memory_snapshot_gb()
     backend_mem0 = _backend_memory_snapshot(backend)
-    model = ChronosForCausalLM(model_cfg)
+    has_checkpoint = bool(model_path_val and os.path.exists(model_path_val))
+    model = ChronosForCausalLM(model_cfg, lazy_experts=has_checkpoint)
     model_init_mem = _memory_snapshot_gb()
     weights = None
     reader = None
-    if model_path_val and os.path.exists(model_path_val):
+    if has_checkpoint:
         if is_export_artifact(model_path_val):
             reader = open_export_reader(model_path_val)
             base_only = reader.load_state_dict(include_experts=False)
         else:
-            weights = load_checkpoint_state_dict(model_path_val, map_location="cpu")
+            weights = load_checkpoint_state_dict(model_path_val, map_location="cpu", mmap=True)
             base_only = {
                 k: v for k, v in weights.items()
                 if ".mlp.experts." not in k
             }
-        load_state_dict_controlled(
-            model,
-            base_only,
-            allow_missing_substrings=(".mlp.experts.",),
-        )
-        _replace_torch_experts_with_placeholders(model, model_cfg)
+        load_state_dict_controlled(model, base_only)
     base_load_mem = _memory_snapshot_gb()
 
     device_map = {"cuda": "cuda", "xpu": "xpu", "mps": "mps", "cpu": "cpu"}[backend]
@@ -1335,7 +1331,8 @@ def _run_inference_modes(cfg, selected_backend, selected_mode, model_path_val,
                     quality_safe=(mode == "compare" and not bool(sweep_ram_load_ratios)),
                     eos_token_id=tokenizer.eos_token_id,
                     speculative=spec_opts,
-                    residency="planned" if residency_planner else "window",
+                    residency=(residency_planner if isinstance(residency_planner, str)
+                               else "planned" if residency_planner else "window"),
                     paging=paging,
                     residency_decay=residency_decay,
                     decode_wait_s=decode_wait_s,

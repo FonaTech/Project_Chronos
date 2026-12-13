@@ -201,14 +201,10 @@ def config_estimate(cfg: dict) -> dict:
     )
     arch = ArchConfig.from_config(cfg)
     lo, hi = active_param_bounds(arch)
-    groups = int(arch.recurrent_groups or 0)
-    depth = int(arch.executed_depth) if arch.recurrent_enabled else 1
-    virtual = (int(arch.prelude_layers) + groups * depth + int(arch.coda_layers)
-               if arch.recurrent_enabled and groups else int(arch.num_hidden_layers))
     return {"label": "estimated", "total_params": total_params(arch), "active_params": lo,
             "active_union_upper": hi, "compute_params": compute_params(arch),
             "breakdown": parameter_breakdown(arch), "memory": memory_footprint(arch),
-            "decode_tps_estimate": round(float(estimated_decode_tps(arch)), 1), "virtual_layers": virtual}
+            "decode_tps_estimate": round(float(estimated_decode_tps(arch)), 1), "virtual_layers": arch.virtual_layers}
 
 
 def plan_request(values: dict):

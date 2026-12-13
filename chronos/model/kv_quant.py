@@ -97,6 +97,16 @@ def kv_read(entry, dtype: torch.dtype) -> torch.Tensor:
     return entry.dequantize(dtype) if isinstance(entry, QuantizedKV) else entry
 
 
+def kv_tail(entry, keep: int | None):
+    """Retain only the window's storage. A slice alone pins the full prefill."""
+    if keep is None or entry.shape[1] <= keep:
+        return entry
+    if isinstance(entry, QuantizedKV):
+        return QuantizedKV(kv_tail(entry.data, keep), kv_tail(entry.scale, keep),
+                           entry.group_size, entry.dtype)
+    return entry[:, -keep:].clone(memory_format=torch.contiguous_format)
+
+
 def entry_nbytes(entry) -> int:
     """Bytes held by one cache entry (tensors, QuantizedKV, ints)."""
     total = 0

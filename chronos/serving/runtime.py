@@ -121,19 +121,18 @@ def load_model(path: str, *, name: str | None = None, device: str | None = "auto
     tok_dir = _find_tokenizer_dir(path, meta_full)
     tokenizer = PreTrainedTokenizerFast.from_pretrained(tok_dir)
     device = _pick_device(device)
-    weights = load_checkpoint_state_dict(path, map_location="cpu")
-    model = ChronosForCausalLM(config)
+    weights = load_checkpoint_state_dict(path, map_location="cpu", mmap=lazy_experts)
+    model = ChronosForCausalLM(config, lazy_experts=lazy_experts)
     engine = None
     paging_info = {}
     if lazy_experts and getattr(config, "use_moe", True):
         from chronos.lazy_experts import (
-            apply_torch_budget, checkpoint_cache_dir, page_layout, torch_experts_to_placeholders,
+            apply_torch_budget, checkpoint_cache_dir, page_layout,
         )
         from chronos.runtime.inference_engine import ChronosInferenceEngine
         layout = page_layout(config, paging)
         base = {k: v for k, v in weights.items() if ".mlp.experts." not in k}
-        load_state_dict_controlled(model, base, allow_missing_substrings=(".mlp.experts.",))
-        torch_experts_to_placeholders(model, config)
+        load_state_dict_controlled(model, base)
         model, precision = place_torch_model(model, device, dtype)
         model = model.eval()
         cache_dir = checkpoint_cache_dir(path, config, tag=layout["tag"])

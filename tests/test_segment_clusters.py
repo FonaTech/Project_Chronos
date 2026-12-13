@@ -137,20 +137,32 @@ def test_segment_mode_reaches_both_trainers_and_differs_from_window():
     from chronos.mlx.training.trainer import _ce_stage_loss
     from chronos.model.model_chronos import ChronosForCausalLM
     from chronos.trainer.loss_mixin import chronos_loss_term
-    ids = torch.randint(3, 48, (2, 16))
-    ids[:, 5] = 0
-    ids[1, 11] = 0
+    # Each document uses exactly one cluster. Across the two rows the
+    # marginal is uniform. The 8-token windows spill 2 + 2 of 32 tokens.
+    ids = torch.tensor([[3] * 5 + [0] + [4] * 10, [3] * 9 + [0] + [4] * 6])
     vals = {}
     for mode in ("window", "segment"):
         torch.manual_seed(3)
         c = _tiny_cfg(mode)
         assert c.cluster_locality_mode == mode
         pt = ChronosForCausalLM(c)
+        with torch.no_grad():
+            for p in pt.parameters():
+                if p.ndim >= 2:
+                    p.zero_()
+            pt.model.embed_tokens.weight[[0, 3], 0] = 1
+            pt.model.embed_tokens.weight[4, 1] = 1
+            for layer in pt.model.layers:
+                layer.mlp.gate.weight[:2, 0] = 1
+                layer.mlp.gate.weight[4:6, 1] = 1
         out = pt(ids)
         base = out.logits.sum() * 0.0
-        vals[("torch", mode)] = chronos_loss_term(pt, base, None, c, input_ids=ids, labels=ids).item()
-        no_ids = chronos_loss_term(pt, base, None, c).item()       # without ids: window form
-        vals[("torch_noids", mode)] = no_ids
+        for name, kw in (("torch", dict(input_ids=ids, labels=ids)), ("torch_noids", {})):
+            total = chronos_loss_term(pt, base, None, c, **kw)
+            c.lambda_cluster_locality = 0.
+            other = chronos_loss_term(pt, base, None, c, **kw)
+            c.lambda_cluster_locality = .5
+            vals[name, mode] = ((total - other) / .5).item()
         with mx.stream(mx.cpu):
             m = ChronosMLXModel.from_chronos_pytorch(pt, c)
             m.train()
@@ -159,8 +171,9 @@ def test_segment_mode_reaches_both_trainers_and_differs_from_window():
             vals[("mlx", mode)] = float(m._last_loss_components["cluster_locality_loss"]) / 0.5
     assert vals[("torch", "segment")] != pytest.approx(vals[("torch", "window")], abs=1e-6)
     assert vals[("torch_noids", "segment")] == pytest.approx(vals[("torch", "window")], abs=1e-6)
-    for mode in ("window", "segment"):
-        assert 0.0 <= vals[("mlx", mode)] <= 1.0
+    for backend in ("torch", "mlx"):
+        assert vals[backend, "window"] == pytest.approx(4 / 32, abs=1e-6)
+        assert vals[backend, "segment"] == pytest.approx(0., abs=1e-6)
 
 
 def test_segment_ids_ignore_everything_but_the_separator():

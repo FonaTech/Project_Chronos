@@ -8,9 +8,13 @@
 
 [中文文档](README_zh.md)
 
-![Chronos forward stack: embedding, prelude, recurrent region and coda, with separate input and output lanes](docs/assets/arch/chronos_forward_stack.png)
+**0.3.7** · [Measured results](reports/recurrent_training_20261213/README.md) · [Architecture plates](docs/assets/arch/README.md) · [Training and reproduction](experiments/recurrent_training/README.md) · [Changelog](CHANGELOG.md)
 
-*Chronos forward stack. The embedding lookup feeds a prelude of $`P`$ blocks, a recurrent region of $`G`$ blocks run $`R`$ times with conditioning, and a coda of $`C`$ blocks, then a tied LM head. Prefetch, lookahead and expert residency hang off the recurrent region.*
+Chronos reuses transformer weights across depth and loads routed experts on demand. The diagram follows one token from the input lookup to the output logits.
+
+![Token path, layer and block loop orders, and the recurrent state update](docs/assets/arch/chronos_forward_stack.png)
+
+*Forward computation. **a** Lookup and output projection can share weights. **b** A and B identify physical blocks reused in two different orders. **c** Conditioning enters the block. The original state enters the outer interpolation separately. [Vector](docs/assets/arch/chronos_forward_stack.svg)*
 
 ---
 
@@ -26,8 +30,8 @@
 | Reference | [THEORY.md](docs/THEORY.md) | Stability, information and resource derivations with assumptions. |
 | Model | [ATTENTION.md](docs/ATTENTION.md) | MLA/SWA projection, caching, reconstruction and masking. |
 | Model | [MOE_ROUTING.md](docs/MOE_ROUTING.md) | Dispatch, shared averaging, fallback and regularizers. |
-| Model | [CLUSTER_LOCALITY.md](docs/CLUSTER_LOCALITY.md) | Fixed-partition mutual-information objective. |
-| Model | [LOOKAHEAD.md](docs/LOOKAHEAD.md) | Future-token expert-distribution prediction and training. |
+| Model | [CLUSTER_LOCALITY.md](docs/CLUSTER_LOCALITY.md) | Cluster budgets, fixed partitions and locality. |
+| Model | [LOOKAHEAD.md](docs/LOOKAHEAD.md) | Current and future expert prediction and training. |
 | Model | [LOOP_DEPTH.md](docs/LOOP_DEPTH.md) | Matched-step and matched-time recurrent-depth experiments. |
 | Runtime | [LAZY_EXPERTS.md](docs/LAZY_EXPERTS.md) | Expert-page loading, admission and materialization. |
 | Runtime | [RESIDENCY.md](docs/RESIDENCY.md) | Eviction policies and residency counters. |
@@ -39,69 +43,21 @@
 
 ---
 
-## Why reactive MoE offload breaks down
+## Recurrent computation and bounded memory
 
-Mainstream MoE models such as Mixtral, DeepSeek-MoE, and Qwen-MoE make routing decisions **at decode time, token by token**. The model discovers which experts it needs only when the next token is already on the critical path. If those experts are not resident in VRAM, generation stalls while weights are moved from SSD to RAM to VRAM.
+A recurrent call spends compute on the current token while retaining one set of physical weights. The prelude and coda run once. In block order, later passes can revisit a prefix of the recurrent region. The example below repeats one local and one global attention layer.
 
-That is not a tuning issue. It is an architectural mismatch.
+![Two repeated layers, a physical cache per layer and expert-page transfers](docs/assets/architecture_stack.png)
 
-Most offload runtimes assume the model was originally designed for full VRAM residency, then try to patch storage pressure afterward. On consumer hardware, that usually means the decode loop ends up paying the IO bill over and over again.
+*Two-group example. **a** The copper path carries the next iteration's state before adaptive computation time (ACT) mixing. **b** Sliding-window attention (SWA) retains a tail. Multi-head latent attention (MLA) compresses history. A fresh query (Q) reads keys (K) and values (V). **c** A mixture of experts (MoE) requests weights from a solid-state drive (SSD) into dynamic random-access memory (DRAM). [Vector](docs/assets/architecture_stack.svg)*
 
----
+### What the short runs measured
 
-## Chronos in one line
+At 14,980,333 parameters, a four-pass model reached development perplexity 361.91 against 394.21 for a separately trained single pass. Each model saw the same 3,276,800 training tokens. This comparison used one seed and different amounts of computation. [Controls, page traffic and limitations](reports/recurrent_training_20261213/README.md)
 
-**Move IO into prefill. Move synchronization down to the expert-event level.**
+### The v3 kernel
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Prompt as Prompt tokens
-    participant Intent as IntentClassifier
-    participant SSD as Clustered SSD cache
-    participant RAM as Pinned RAM
-    participant H2D as H2D stream
-    participant GPU as Decode compute stream
-    participant LR as LookaheadRouter
-
-    rect rgb(236, 248, 255)
-        Prompt->>Intent: prefill reads the whole prompt
-        Intent->>SSD: predict generation-level expert set
-        SSD->>RAM: mmap cluster-packed .ctsr files
-        RAM->>H2D: enqueue hot experts before first decode token
-        H2D-->>GPU: per-expert ready events
-    end
-
-    loop every decode token
-        GPU->>LR: block-0 hidden state
-        LR->>H2D: prefetch experts for t+1..t+K
-        GPU->>GPU: forward token t with resident experts
-        GPU->>H2D: wait only on the expert events it needs
-    end
-```
-
-Two things matter here:
-
-1. **Prefill-time loading**: `PrefillScheduler` and `IntentClassifier` bulk-load predicted experts before the first decode token.
-2. **Per-expert event sync (M3)**: `promote_to_vram(blocking=False)` records a `torch.cuda.Event` on the `_h2d_stream`, and the compute stream waits only on the experts it actually needs. No more `stream.synchronize()` for the whole system.
-
-Under a simulated 30 ms SSD delay, the new path keeps **35 ms+ per token** of pipeline slack compared with the older blocking path.
-
----
-
-## v3 kernel: recurrent-depth MoE (0.3.0)
-
-v3 reuses a few physical layers many times. A prelude runs once, each shared recurrent group loops `recurrent_depth` times with a contractive update `h ← h + dt·(block(h + e_loop) − h)`, and a coda runs once. The 50M demo has 6 physical layers that execute as 18 virtual layers (prelude 1, 4 recurrent layers × depth 4, coda 1).
-
-```mermaid
-flowchart LR
-    X["tokens"] --> P["Prelude<br/>runs once"]
-    P --> G["Recurrent group<br/>MLA / SWA + top-2 MoE"]
-    G -->|"loop d = 1..D<br/>contractive step, ACT halt"| G
-    G --> C["Coda<br/>runs once"]
-    C --> H["LM head"]
-    P -. "lookahead source" .-> LR["LookaheadRouter<br/>expert prefetch"]
-```
+The controller evaluates `h + dt * (block(h + e_loop + e_group) - h)` at each group. The step size controls interpolation. Stability also depends on the block and input. [Execution and cache policies](docs/KERNEL_ARCHITECTURE.md)
 
 **What changed from v2**
 
@@ -225,96 +181,25 @@ Exactness is tested per micro step on the same weights, batch and RNG state insi
 
 ---
 
-## Three-tier storage (M1: cluster-aware safetensors)
+## Expert pages and physical transfers
 
-```mermaid
-flowchart TB
-    subgraph GPU["VRAM / Metal unified memory"]
-        Dense["Dense layers"]
-        Shared["Shared experts<br/>always resident"]
-        Hot["Predicted hot experts<br/>promoted before use"]
-        Events["Per-expert CUDA events<br/>no global stream sync"]
-    end
+The runtime maps selected expert identifiers to parameter slices. The page layout can follow the training partition or an offline coactivation graph. The figure separates inference weight reads from training-state writes.
 
-    subgraph RAM["Pinned RAM staging tier"]
-        Buffer["Prefetched expert tensors"]
-        LRU["RAM LRU cache"]
-    end
+![MLX unified memory, CUDA device copies and training-state reads and writes](docs/assets/arch/chronos_ssd_kernel.png)
 
-    subgraph Disk["NVMe SSD"]
-        C1["cluster_000.ctsr"]
-        C2["cluster_001.ctsr"]
-        Manifest["cluster_manifest.json<br/>expert -> cluster map"]
-    end
+*Hardware paths. **a** Apple MLX uses evaluated arrays in unified memory. **b** PyTorch can copy pinned host weights to the device (H2D) using CUDA events. **c** The optional paged AdamW optimizer reads and writes 32-bit floating-point (FP32) state on a solid-state drive (SSD). [Vector](docs/assets/arch/chronos_ssd_kernel.svg)*
 
-    Manifest --> C1
-    Manifest --> C2
-    C1 -->|"sequential mmap read"| Buffer
-    C2 -->|"sequential mmap read"| Buffer
-    Buffer --> LRU
-    LRU -->|"non-blocking H2D"| Hot
-    Hot --> Events
-    Shared --> Events
-    Dense --> Events
-```
+A trained `IntentClassifier` can seed the prefill scheduler. During decode a demand request may join a pending read. Exact execution waits for missing weights. Torch's asynchronous `on_demand` policy can use shared fallback for this token, which changes the computation. [Page admission and miss policies](docs/LAZY_EXPERTS.md)
 
-`cluster_manifest.json` and `.ctsr` files are produced offline by Louvain clustering. At runtime, Chronos uses `safetensors.safe_open(...).mmap` to bring an entire expert cluster into RAM in one shot, turning random reads into mostly sequential reads.
+## Dispatch and supervised prediction
 
-### Cache misses degrade gracefully instead of stalling
+The gate weights the selected expert outputs. A separate predictor can start loading a page before the gate runs.
 
-Even the worst case does not hard-stop generation:
+![Current dispatch and the MLX forecast path use different inputs](docs/assets/router_lookahead.png)
 
-```python
-# Pure tensor math: no Python branch, no graph break under torch.compile
-output = avail[i] * expert_output + (1.0 - avail[i]) * shared_expert_output
-```
+*Dispatch and prediction. **a** Routed outputs and the optional shared mean both receive the hidden state. **b** The MLX forecast planner uses access history, the previous forecast and an optional current-token head. ID denotes an identifier. [Vector](docs/assets/router_lookahead.svg)*
 
-The shared expert is always resident, so generation continues while the missing expert finishes loading in the background. For exact lazy/offload comparison modes, Chronos synchronously materializes only the selected missing expert and evicts low-LRU experts to stay inside the resident budget; it does not silently full-load all experts. Quality degrades smoothly only when fallback mode is explicitly enabled.
-
----
-
-## Dual-layer routing with supervised lookahead (M2)
-
-```mermaid
-flowchart LR
-    Prompt["Prompt / prefill context"] --> IC["IntentClassifier<br/>generation-level expert prior"]
-    IC --> Budget["ExpertPredictor<br/>budgeted hot set"]
-    Budget --> Prefill["PrefillScheduler<br/>bulk preload before decode"]
-
-    Token["Decode token t"] --> Block0["Transformer block 0"]
-    Block0 --> LR["LookaheadRouter<br/>Q_t^(1..K)"]
-    LR --> Future["Future expert predictions<br/>t+1 ... t+K"]
-    Future --> Async["AsyncPrefetcher<br/>prefetch queue"]
-
-    Prefill --> Cache["CacheManager / ExpertStore"]
-    Async --> Cache
-    Cache --> MoE["ChronosMOEFeedForward<br/>resident expert or shared fallback"]
-```
-
-| | IntentClassifier (Layer 1) | LookaheadRouter (Layer 2) |
-|---|---|---|
-| **When it runs** | Once during prefill | Every token during decode |
-| **Input** | Full prompt (up to 512 tokens) | Hidden state after Block 0 |
-| **Output** | Expert set for the full generation | Expert IDs for t+1, t+2 |
-| **Training target** | Supervised from real activation logs | **`L_lookahead` supervised by real router decisions at t+k** |
-| **Parameter count** | ~10-15M | ~2M |
-
-Before M2, the lookahead head was just a head with no real supervision. M2 adds a proper soft-target objective:
-
-```math
-\begin{gathered}
-L_{\mathrm{lookahead}}
-= \frac{1}{|K_{\mathrm{valid}}|}
-\sum_{k \in K_{\mathrm{valid}}}
-\\ 𝔼_{b,t}
-\left[
-  - \sum_{e=1}^{E}
-  \mathrm{sg}(P_{b,t+k,e}) \log Q_{b,t,e}^{(k)}
-\right]
-\end{gathered}
-```
-
-That turns the lookahead router into an actual predictor of future routing, instead of a best-effort heuristic.
+The future heads learn from detached routing distributions at later positions. The optional current head learns the first actual selections from the sampled token's embedding. Exact inference still executes the experts selected by the model. [Supervision and timing](docs/LOOKAHEAD.md) · [Runtime measurements](reports/recurrent_training_20261213/README.md)
 
 ---
 

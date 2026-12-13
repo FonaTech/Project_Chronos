@@ -67,6 +67,13 @@ $$
 
 RoPE means rotary position embedding. The two query normalizations act within each head fragment. K and V share $c_s$; they do not use independently cached down-projections. There is no learned query-latent down/up pair in this implementation. These definitions follow [projection construction](../chronos/model/hybrid_attention.py#L132) and [forward computation](../chronos/model/hybrid_attention.py#L181).
 
+![Direct and latent branches, persistent history and reader access](assets/arch/chronos_latent_attention.png)
+
+*Figure A2. Multi-head latent attention (MLA) in its expanded form. **a** The query (Q) comes directly from the input. Keys (K) and values (V) share one compressed latent. Root mean square normalization (RMSNorm) precedes rotary position embedding (RoPE) on the rotary query path. **b** Only the writer appends to history. Caching rotated keys is optional. **c** Readers use fresh queries against the writer’s view. The view lasts for one forward pass. [Vector](assets/arch/chronos_latent_attention.svg)*
+
+<details>
+<summary>Projection graph with individual tensor names</summary>
+
 ```mermaid
 flowchart TB
     X["Attention input z"] --> QLIN["Direct query projections"]
@@ -85,7 +92,8 @@ flowchart TB
     V --> ATT
     ATT --> OUT["Output projection"]
 ```
-*Figure A2. Implementation-exact MLA projection paths. Query content and rotary fragments come directly from the hidden state. One normalized latent supplies content keys, rotary keys and values. RMSNorm, root mean square normalization; KV, key–value; RoPE, rotary position embedding. The picture is a mechanism schematic and makes no numerical rank-accuracy claim.*
+
+</details>
 
 The score for an allowed key position is
 
@@ -113,7 +121,7 @@ Training with attention dropout applies a stochastic mask to these probabilities
 
 The default persistent MLA entry is `(c_kv,)`. With `mla_cache_rope=True`, it becomes `(c_kv, k_rope)`. The optional keys are post-RoPE tensors of shape `[B,T_k,H_kv,d_r]`. Code: [MLA cache contract](../chronos/model/hybrid_attention.py#L165).
 
-A recurrent `shared_first` writer additionally returns a transient compute-dtype view `(c_kv_full, k_rope_full)`. This lets later repeats reuse already projected rotary keys. It does not mean both tensors are always persisted across token steps.
+A `shared_first` writer builds a transient view of the latent and the rotated keys. Later repeats can reuse that view even when only the latent persists across tokens. The expanded path can also share projected keys and values. In low-precision training, each attention call reads its own cast of a shared 32-bit floating-point (FP32) projection. This lets the backward pass sum the contributions before rounding. [Gradient paths](assets/arch/chronos_shared_gradients.svg) · [MLX implementation](../chronos/mlx/attention.py)
 
 ```mermaid
 flowchart TD

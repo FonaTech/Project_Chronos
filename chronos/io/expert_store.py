@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 
+from chronos.config_schema import expert_budget_pages
 from chronos.io.storage import ClusterStorage, MANIFEST_FILENAME
 from chronos.io.io_simulator import maybe_sleep as _maybe_sleep_ssd
 
@@ -26,21 +27,6 @@ try:
 except Exception:
     def _metric(name, value):  # fallback
         pass
-
-
-def expert_budget_pages(config, page_bytes: int):
-    """(max_resident_pages, ram_budget_pages) from the hard budget fields.
-
-    ``max_resident_experts`` counts fast-tier pages directly; ``ram_budget_mb``
-    is converted with the page size.  Either may be None (no hard cap).
-    """
-    resident = getattr(config, "max_resident_experts", None)
-    budget_mb = getattr(config, "ram_budget_mb", None)
-    resident = None if resident in (None, "", 0) else max(1, int(resident))
-    ram = None
-    if budget_mb not in (None, "", 0):
-        ram = max(1, int(float(budget_mb) * 2 ** 20 // max(int(page_bytes), 1)))
-    return resident, ram
 
 
 def _process_rss_bytes() -> int:

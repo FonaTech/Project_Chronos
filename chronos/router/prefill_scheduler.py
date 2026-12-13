@@ -42,7 +42,7 @@ Usage (without IntentClassifier — fallback mode):
 """
 import time
 import threading
-from typing import List, Optional, Set, TYPE_CHECKING
+from typing import List, Optional, TYPE_CHECKING
 
 import torch
 
@@ -76,6 +76,8 @@ class PrefillScheduler:
         self._current_expert_set = None
         self._load_thread: Optional[threading.Thread] = None
         self._load_done = threading.Event()
+        self._load_done.set()
+        self._load_error = None
 
     # ── Public API ────────────────────────────────────────────────
 
@@ -83,7 +85,7 @@ class PrefillScheduler:
         self,
         prompt_ids: torch.Tensor,    # [1, S] token ids
         device: str = "cpu",
-        classifier_device: str = "cpu",
+        classifier_device: Optional[str] = None,
     ) -> "ExpertSet":
         """
         Run prefill scheduling. Call this BEFORE model.generate().
@@ -95,11 +97,16 @@ class PrefillScheduler:
         Returns ExpertSet immediately (loading may still be in progress
         if async_load=True — call wait() before first forward pass).
         """
+        if self._load_thread is not None:
+            self.wait()
         t0 = time.monotonic()
 
         if self.classifier is not None:
             self.classifier.eval()
             with torch.no_grad():
+                if classifier_device is None:
+                    param = next(iter(self.classifier.parameters()), None)
+                    classifier_device = param.device if param is not None else prompt_ids.device
                 ids = prompt_ids.to(classifier_device)
                 intent = self.classifier(ids)
             expert_set = self.predictor.predict(intent)
@@ -112,21 +119,36 @@ class PrefillScheduler:
             intent = IntentVector(per_layer_probs=per_layer, global_probs=freq)
             expert_set = self.predictor.predict(intent)
 
+        # Integer ids expand to one page per layer on a layer-aware Torch
+        # store. Choose the physical pages *before* doing IO, within the
+        # actual cache capacity. MLX stores one page per expert across layers.
+        requests = sorted(expert_set.expert_ids)
+        if getattr(self.store, "layer_aware", False):
+            scores = [row.detach().cpu().tolist() for row in intent.per_layer_probs]
+            choices = [(li, eid) for li in range(len(scores)) for eid in requests]
+            choices.sort(key=lambda pair: (-scores[pair[0]][pair[1]], *pair))
+            requests = [self.store.expert_key(li, eid) for li, eid in choices[:self.store.vram_capacity]]
+            expert_set.expert_ids = {key[2] for key in requests}
+            for mask in expert_set.per_layer_masks:
+                mask.zero_()
+            for li, _, eid in requests:
+                expert_set.per_layer_masks[li][eid] = True
         self._current_expert_set = expert_set
         elapsed_classify = (time.monotonic() - t0) * 1000
 
         # Trigger expert loading
+        self._load_error = None
         self._load_done.clear()
         if self.async_load:
             self._load_thread = threading.Thread(
                 target=self._load_experts,
-                args=(expert_set.expert_ids,),
+                args=(requests,),
                 daemon=True,
                 name="prefill-loader",
             )
             self._load_thread.start()
         else:
-            self._load_experts(expert_set.expert_ids)
+            self._load_experts(requests)
 
         mode = "async" if self.async_load else "sync"
         print(
@@ -143,16 +165,25 @@ class PrefillScheduler:
         Call this just before the first generation forward pass.
         """
         self._load_done.wait()
+        self._load_thread = None
+        if self._load_error is not None:
+            raise RuntimeError("prefill expert load failed") from self._load_error
         # Sync H2D stream on CUDA backends
         if hasattr(self.store, "sync_h2d"):
             self.store.sync_h2d()
 
     def avail_masks(self, device=None) -> List[torch.Tensor]:
         """
-        Return per-layer float availability masks to pass to model.forward().
-        Returns all-ones masks if no expert set has been computed yet
-        (safe default: treat all experts as available).
+        Report actual per-layer residency whenever the store exposes it.
+        An evicted or unsuccessfully promoted page cannot serve a hit.
         """
+        if hasattr(self.store, "vram_availability_masks"):
+            return [mask.to(device=device or "cpu", dtype=torch.float32)
+                    for mask in self.store.vram_availability_masks()]
+        if hasattr(self.store, "hot_expert_ids"):
+            mask = torch.zeros(self.predictor.num_experts, dtype=torch.float32)
+            mask[sorted(self.store.hot_expert_ids())] = 1
+            return [mask.clone().to(device or "cpu") for _ in range(self.predictor.num_moe_layers)]
         if self._current_expert_set is None:
             num_layers = self.predictor.num_moe_layers
             num_experts = self.predictor.num_experts
@@ -171,7 +202,7 @@ class PrefillScheduler:
 
     # ── Internal ─────────────────────────────────────────────────
 
-    def _load_experts(self, expert_ids: Set[int]):
+    def _load_experts(self, expert_ids):
         """
         SSD → RAM → VRAM for the predicted expert set.
         Runs in background thread when async_load=True.
@@ -183,6 +214,10 @@ class PrefillScheduler:
             # Step 2: RAM → VRAM (promote each)
             for eid in id_list:
                 self.store.promote_to_vram(eid)
+        except Exception as exc:
+            self._load_error = exc
+            if not self.async_load:
+                raise
         finally:
             self._load_done.set()
 
@@ -200,25 +235,21 @@ class PrefillScheduler:
     ) -> "PrefillScheduler":
         """
         Factory: build a PrefillScheduler from a main model + config.
-        Loads IntentClassifier from disk if path provided; otherwise
-        creates an untrained one (will use heuristic fallback until trained).
+        Use the frequency prior until a trained classifier is available.
 
         classifier_path: path to .pt checkpoint, or None to skip classifier
         """
         from chronos.router.intent_classifier import IntentClassifier
         from chronos.router.expert_predictor import ExpertPredictor
 
-        from chronos.model.moe_chronos import ChronosMOEFeedForward
-        num_moe_layers = sum(
-            1 for l in main_model.model.layers
-            if isinstance(l.mlp, ChronosMOEFeedForward)
-        )
+        backbone = getattr(main_model, "model", main_model)
+        num_moe_layers = sum(hasattr(getattr(layer, "mlp", None), "experts") for layer in backbone.layers)
+        capacity = getattr(expert_store, "vram_capacity", getattr(expert_store, "_capacity", config.num_experts))
 
         predictor = ExpertPredictor(
             num_experts=config.num_experts,
             num_moe_layers=num_moe_layers,
-            vram_capacity=expert_store.vram_capacity
-            if hasattr(expert_store, "vram_capacity") else config.num_experts,
+            vram_capacity=capacity,
         )
 
         classifier = None
@@ -231,12 +262,6 @@ class PrefillScheduler:
             ).to(device)
             print(f"[PrefillScheduler] Loaded IntentClassifier from {classifier_path}")
         elif classifier_path is not None:
-            # Path provided but file doesn't exist yet → create untrained
-            classifier = IntentClassifier(
-                vocab_size=config.vocab_size,
-                num_experts=config.num_experts,
-                num_moe_layers=num_moe_layers,
-            ).to(device)
             print("[PrefillScheduler] IntentClassifier not found — "
                   "using heuristic fallback (train with chronos train --mode intent)")
 

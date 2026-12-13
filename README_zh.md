@@ -8,9 +8,13 @@
 
 [English](README.md)
 
-![Chronos 前向栈：嵌入、prelude、recurrent 区（迭代执行）、coda，与独立的输入 / 输出通道](docs/assets/arch/chronos_forward_stack.png)
+**0.3.7** · [实验结果](reports/recurrent_training_20261213/README_zh.md) · [架构图集](docs/assets/arch/README.md) · [训练与复现](experiments/recurrent_training/README.md) · [更新记录](CHANGELOG.md)
 
-*Chronos 前向栈。Embedding 查表之后是 $`P`$ 层 prelude、$`G`$ 层 recurrent 区（以条件化方式迭代 $`R`$ 次）、$`C`$ 层 coda，最后接 tied LM head。Prefetch、lookahead 与专家驻留均挂接在 recurrent 区。*
+Chronos 在循环深度上复用 Transformer 权重，按需加载路由专家。下图跟踪一个词元从输入查表到输出分数的计算路径。
+
+![词元路径、逐层与整块循环顺序，以及循环状态更新](docs/assets/arch/chronos_forward_stack.png)
+
+*前向计算。**a** 输入查表与输出投影可以共享权重。**b** A 和 B 标记以两种不同顺序复用的物理块。**c** 物理块接收加入条件的状态，外层插值另行接收原始状态。[矢量图](docs/assets/arch/chronos_forward_stack.svg)*
 
 ---
 
@@ -26,8 +30,8 @@
 | 参考 | [THEORY.md](docs/THEORY.md) | 稳定性、信息与资源推导（含假设）。 |
 | 模型 | [ATTENTION.md](docs/ATTENTION.md) | MLA/SWA 的投影、缓存、重构与掩码。 |
 | 模型 | [MOE_ROUTING.md](docs/MOE_ROUTING.md) | 路由分发、共享平均、回退与正则项。 |
-| 模型 | [CLUSTER_LOCALITY.md](docs/CLUSTER_LOCALITY.md) | 固定划分下的互信息目标。 |
-| 模型 | [LOOKAHEAD.md](docs/LOOKAHEAD.md) | 未来 token 的专家分布预测与训练。 |
+| 模型 | [CLUSTER_LOCALITY.md](docs/CLUSTER_LOCALITY.md) | 聚落预算、固定划分与访问局部性。 |
+| 模型 | [LOOKAHEAD.md](docs/LOOKAHEAD.md) | 当前与后续词元的专家预测及监督。 |
 | 模型 | [LOOP_DEPTH.md](docs/LOOP_DEPTH.md) | 匹配步数与匹配时间的递归深度实验。 |
 | 运行时 | [LAZY_EXPERTS.md](docs/LAZY_EXPERTS.md) | 专家页的加载、准入与物化。 |
 | 运行时 | [RESIDENCY.md](docs/RESIDENCY.md) | 驱逐策略与驻留计数器。 |
@@ -39,68 +43,21 @@
 
 ---
 
-## 现有方案的根本性缺陷
+## 循环计算与有界驻留
 
-主流 MoE 模型（Mixtral、DeepSeek-MoE、Qwen-MoE 等）在消费级硬件上运行时，路由决策是**即时、被动、逐 token** 的——每一步 decode 才去检查所需专家是否在 VRAM 中。当 VRAM 不足时，系统在 decode 流中同步等待 SSD→RAM→VRAM 的搬运，生成速度跌至 **< 5 tokens/s**。
+循环调用复用同一组物理权重，为当前词元增加计算。前导层与尾层各执行一次。采用整块循环时，后续轮次可以只重复循环区的前缀。下图以重复一层局部注意力和一层全局注意力为例。
 
-这不是参数调优问题，而是**架构层的根本缺陷**：这些模型设计时假设全量 VRAM 驻留，offload 是事后打的补丁。
+![重复两层、每个物理层的缓存和专家页传输](docs/assets/architecture_stack.png)
 
----
+*两组循环示例。**a** 铜色路径传递下一轮的状态，自适应计算时间机制（ACT）随后混合不同深度的输出。**b** 滑动窗口注意力（SWA）保留尾部，多头潜在注意力（MLA）压缩历史。新查询（Q）读取键（K）和值（V）。**c** 混合专家网络（MoE）从固态硬盘（SSD）向动态随机存取内存（DRAM）请求权重。[矢量图](docs/assets/architecture_stack.svg)*
 
-## Chronos 的核心思路：把 IO 挪到 Prefill，把同步挪到事件级
+### 短训练实测
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Prompt as Prompt tokens
-    participant Intent as IntentClassifier
-    participant SSD as 聚簇 SSD 缓存
-    participant RAM as Pinned RAM
-    participant H2D as H2D stream
-    participant GPU as Decode compute stream
-    participant LR as LookaheadRouter
+同为 14,980,333 个参数时，四轮模型的开发集困惑度为 361.91，独立训练的单轮模型为 394.21。两个模型看到相同的 3,276,800 个训练词元。该比较使用一个随机种子，两组计算量不同。[对照、读盘量与适用范围](reports/recurrent_training_20261213/README_zh.md)
 
-    rect rgb(236, 248, 255)
-        Prompt->>Intent: prefill 读取完整 prompt
-        Intent->>SSD: 预测整次生成的热点专家集合
-        SSD->>RAM: mmap cluster-packed .ctsr 文件
-        RAM->>H2D: 首个 decode token 前排队加载热点专家
-        H2D-->>GPU: per-expert ready event
-    end
+### v3 内核
 
-    loop 每个 decode token
-        GPU->>LR: Block 0 hidden state
-        LR->>H2D: 预取 t+1..t+K 的未来专家
-        GPU->>GPU: 使用已驻留专家计算 token t
-        GPU->>H2D: 只等待当前所需专家事件
-    end
-```
-
-两层关键改进：
-
-1. **Prefill 时机**：`PrefillScheduler` + `IntentClassifier` 在第一个 decode token 之前批量预加载专家。
-2. **事件级同步（M3）**：`promote_to_vram(blocking=False)` 在 `_h2d_stream` 上记录 `torch.cuda.Event`；compute 流通过 `current_stream.wait_event(evt)` **只等所需专家**，不再全局 `stream.synchronize()`。在 30ms 模拟 SSD 延迟下，新路径比旧路径有 **35ms+/token** 的流水线富余空间。
-
----
-
-## v3 内核：循环深度 MoE（0.3.0）
-
-v3 让少量物理层被多次复用。执行分三段：
-- Prelude 执行一次。
-- 每个共享循环组循环 `recurrent_depth` 次，每次做收缩式更新 `h ← h + dt·(block(h + e_loop) − h)`。
-- Coda 执行一次。
-
-50M demo 有 6 个物理层，实际执行 18 个虚拟层（prelude 1 + 4 个循环层 × 深度 4 + coda 1）。
-
-```mermaid
-flowchart LR
-    X["tokens"] --> P["Prelude<br/>执行一次"]
-    P --> G["循环组<br/>MLA / SWA + top-2 MoE"]
-    G -->|"循环 d = 1..D<br/>收缩更新，ACT 退出"| G
-    G --> C["Coda<br/>执行一次"]
-    C --> H["LM head"]
-    P -. "lookahead 输入" .-> LR["LookaheadRouter<br/>专家预取"]
-```
+控制器在每个组上执行 `h + dt * (block(h + e_loop + e_group) - h)`。步长控制插值，稳定性还取决于物理块和输入。[执行与缓存策略](docs/KERNEL_ARCHITECTURE.md)
 
 **相对 v2 的变化**
 
@@ -237,96 +194,25 @@ Web UI 新增 Tokenizer Tab（抽取 → 训练 → 评估）和 Serve Tab（启
 
 ---
 
-## 三级存储架构（M1：cluster-aware safetensors）
+## 专家页和物理传输
 
-```mermaid
-flowchart TB
-    subgraph GPU["VRAM / Metal 统一内存"]
-        Dense["Dense layers"]
-        Shared["共享专家<br/>始终驻留"]
-        Hot["预测热点专家<br/>使用前提升到 VRAM"]
-        Events["per-expert CUDA event<br/>无全局 stream sync"]
-    end
+运行时将所选专家编号映射到参数切片。页面布局可沿用训练分区，也可由离线共激活图生成。下图分别画出推理权重读取和训练状态写回。
 
-    subgraph RAM["Pinned RAM 中转层"]
-        Buffer["已预取专家权重"]
-        LRU["RAM LRU cache"]
-    end
+![MLX 统一内存、CUDA 设备复制和训练状态读写](docs/assets/arch/chronos_ssd_kernel.png)
 
-    subgraph Disk["NVMe SSD"]
-        C1["cluster_000.ctsr"]
-        C2["cluster_001.ctsr"]
-        Manifest["cluster_manifest.json<br/>expert -> cluster 映射"]
-    end
+*硬件路径。**a** Apple MLX 使用统一内存中已求值的数组。**b** PyTorch 可通过 CUDA 事件协调从锁页主机内存到设备（H2D）的复制。**c** 可选的分页 AdamW 优化器在固态硬盘（SSD）上读写 32 位浮点（FP32）状态。[矢量图](docs/assets/arch/chronos_ssd_kernel.svg)*
 
-    Manifest --> C1
-    Manifest --> C2
-    C1 -->|"顺序 mmap 读取"| Buffer
-    C2 -->|"顺序 mmap 读取"| Buffer
-    Buffer --> LRU
-    LRU -->|"非阻塞 H2D"| Hot
-    Hot --> Events
-    Shared --> Events
-    Dense --> Events
-```
+训练好的 `IntentClassifier` 可以向预填充调度器提供初始预测。解码时，按需请求可以等待同一页已经开始的读取。精确执行会等到缺失的权重可用。Torch 的异步 `on_demand` 策略允许本词元使用共享专家兜底，计算结果可能改变。[页面准入和缺页策略](docs/LAZY_EXPERTS.md)
 
-`cluster_manifest.json` 与 `.ctsr` 文件由离线 Louvain 聚类生成；运行时一次 `safetensors.safe_open(...).mmap` 把整个簇拉进 RAM，把随机读改写成顺序读。
+## 专家调度与预测监督
 
-### 缓存未命中时的处理
+门控为所选专家的输出分配权重。独立的预测器可以在门控执行前启动页面加载。
 
-即使最坏情况也不会卡顿——柔性降级（Soft Gating）：
+![当前专家调度与 MLX 预测式预取使用不同的输入](docs/assets/router_lookahead.png)
 
-```python
-# 纯张量乘法，无 Python 分支，torch.compile 不会图断裂
-output = avail[i] * expert_output + (1.0 - avail[i]) * shared_expert_output
-```
+*专家调度与预测。**a** 路由专家和可选的共享专家均值分支分别接收隐藏状态。**b** MLX 预测式规划器使用访问历史、上一步预测和可选的当前词元预测头。ID 表示编号。[矢量图](docs/assets/router_lookahead.svg)*
 
-共享专家常驻；在 exact lazy/offload 对比模式下，Chronos 只会同步物化当前被路由选中的缺失专家，并按 LRU 卸载低热度专家以守住 resident budget，不会静默全量加载所有专家。只有显式启用 fallback 模式时，质量才会按共享专家路径平滑降级。
-
----
-
-## 双层路由 + 监督的 Lookahead（M2）
-
-```mermaid
-flowchart LR
-    Prompt["Prompt / prefill context"] --> IC["IntentClassifier<br/>整次生成专家先验"]
-    IC --> Budget["ExpertPredictor<br/>带预算的热点专家集合"]
-    Budget --> Prefill["PrefillScheduler<br/>decode 前批量预加载"]
-
-    Token["Decode token t"] --> Block0["Transformer Block 0"]
-    Block0 --> LR["LookaheadRouter<br/>Q_t^(1..K)"]
-    LR --> Future["未来专家预测<br/>t+1 ... t+K"]
-    Future --> Async["AsyncPrefetcher<br/>预取队列"]
-
-    Prefill --> Cache["CacheManager / ExpertStore"]
-    Async --> Cache
-    Cache --> MoE["ChronosMOEFeedForward<br/>驻留专家或共享专家兜底"]
-```
-
-| | IntentClassifier（第一层） | LookaheadRouter（第二层） |
-|---|---|---|
-| **触发时机** | Prefill 阶段一次 | Decode 每个 token |
-| **输入** | 完整 Prompt（最多 512 token） | Block 0 的 hidden state |
-| **输出** | 整次生成的专家集合 | t+1、t+2 步的专家 ID |
-| **训练目标** | 真实激活日志监督（Phase 5） | **L_lookahead — 真实路由 t+k 作为 stop-grad teacher（M2）** |
-| **参数量** | ~10–15M（单独训练） | ~2M（随主模型训练） |
-
-M2 之前 LookaheadRouter 没有任何监督——只是个未训练的 head。M2 引入：
-
-```math
-\begin{gathered}
-L_{\mathrm{lookahead}}
-= \frac{1}{|K_{\mathrm{valid}}|}
-\sum_{k \in K_{\mathrm{valid}}}
-\\ 𝔼_{b,t}
-\left[
-  - \sum_{e=1}^{E}
-  \mathrm{sg}(P_{b,t+k,e}) \log Q_{b,t,e}^{(k)}
-\right]
-\end{gathered}
-```
-
-让前瞻头真正学习预测未来 K 步的路由分布。
+未来预测头从后续位置的路由分布学习，目标分布不回传梯度。可选的当前预测头从已采样词元的嵌入学习首次实际选择。精确推理仍执行门控选中的专家。[监督与时序](docs/LOOKAHEAD.md) · [运行时实测](reports/recurrent_training_20261213/README_zh.md)
 
 ---
 

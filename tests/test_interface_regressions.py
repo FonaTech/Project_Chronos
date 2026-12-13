@@ -65,6 +65,33 @@ def test_estimator_matches_allocated_unique_parameters(overrides):
         + mem["mlx_master_weight_bytes"] + mem["mlx_accumulated_gradient_bytes"])
 
 
+def test_memory_estimates_separate_training_state_and_unified_inference():
+    from ui.estimator import ArchConfig, memory_footprint
+    from chronos.webui.server import config_estimate
+    cfg = dict(architecture_version=3, hidden_size=160, num_hidden_layers=6, num_attention_heads=4,
+               num_key_value_heads=2, moe_intermediate_size=128, num_experts=24, num_experts_per_tok=2,
+               prelude_layers=1, coda_layers=1, recurrent_depth=4, recurrent_order="block",
+               recurrent_later_groups=1, recurrent_attention_mode="shared_first",
+               dtype="bfloat16", optimizer_paging=True, max_resident_experts=3,
+               ram_budget_mb=6 * 737280 / 2**20, page_size_mb=4)
+    estimate = config_estimate(cfg)
+    m = estimate["memory"]
+    assert estimate["virtual_layers"] == 9
+    assert m["warm_expert_pages"] == 6 and m["resident_experts_per_layer"] == 3
+    assert m["expert_page_bytes"] == 737280
+    assert m["unified_inference_bytes"] == m["vram_estimate_bytes"] + 3 * 737280
+    assert m["mlx_page_payload_limit"] == 4 * 2**20
+    assert m["mlx_paged_bytes_per_update"] == 24 * 737280 * 6
+    assert m["mlx_resident_training_bytes"] + m["mlx_paged_bytes_per_update"] == estimate["total_params"] * 18
+    assert m["mlx_resident_optimizer_bytes"] == m["base_weight_bytes"] * 6
+    assert not m["ram_budget_below_page"]
+    small = memory_footprint(ArchConfig.from_config(cfg | {"ram_budget_mb": .1, "optimizer_paging": False}))
+    assert small["ram_budget_below_page"]
+    assert small["warm_expert_pages"] == small["resident_experts_per_layer"] == 1
+    assert small["mlx_paged_bytes_per_update"] == 0
+    assert small["mlx_resident_training_bytes"] == small["training_state_bytes"]
+
+
 def test_repeated_depth_changes_work_without_duplicating_blocks():
     from ui.estimator import ArchConfig, total_params, compute_params
     a, b = ArchConfig.from_config(tiny(recurrent_depth=2)), ArchConfig.from_config(tiny(recurrent_depth=5))

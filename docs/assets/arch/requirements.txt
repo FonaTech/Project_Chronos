@@ -1,1 +1,3 @@
 matplotlib>=3.6
+fonttools>=4.35
+cairosvg>=2.7

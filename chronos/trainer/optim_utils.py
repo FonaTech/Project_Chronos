@@ -20,6 +20,9 @@ Two reasons to centralize this:
 from __future__ import annotations
 
 import math
+import os
+import shutil
+import tempfile
 from typing import Iterable, Tuple
 
 import torch
@@ -52,6 +55,18 @@ def _decay_groups(model: nn.Module) -> Tuple[list, list]:
     return decay, no_decay
 
 
+def _adam_groups(decay, no_decay, names, weight_decay, lr, scale):
+    groups = [{"params": decay, "weight_decay": float(weight_decay)}]
+    if scale != 1.0:
+        token_ids = {id(p) for p in no_decay if names[id(p)].endswith("embed_tokens.weight")}
+        if token_ids:
+            groups.append({"params": [p for p in no_decay if id(p) in token_ids], "weight_decay": 0.0,
+                           "lr_scale": scale, "lr": lr * scale})
+            no_decay = [p for p in no_decay if id(p) not in token_ids]
+    groups.append({"params": no_decay, "weight_decay": 0.0})
+    return groups
+
+
 def build_optimizer(
     model: nn.Module,
     lr: float,
@@ -62,32 +77,34 @@ def build_optimizer(
 ) -> torch.optim.AdamW:
     """AdamW with the standard transformer recipe applied to a Chronos model."""
     decay, no_decay = _decay_groups(model)
+    scale = getattr(getattr(model, "config", None), "embedding_lr_scale", 1.0)
+    names = {id(p): name for name, p in model.named_parameters()}
     return torch.optim.AdamW(
-        [
-            {"params": decay,    "weight_decay": float(weight_decay)},
-            {"params": no_decay, "weight_decay": 0.0},
-        ],
+        _adam_groups(decay, no_decay, names, weight_decay, lr, scale),
         lr=float(lr), betas=betas, eps=eps,
     )
 
 
 class PagedAdamW(torch.optim.AdamW):
-    """AdamW with crash-safe per-expert moment snapshots.
+    """AdamW with a page at a time on the accelerator and bounded CPU cache.
 
-    PyTorch parameters remain optimizer-compatible; after every update, expert
-    moments are streamed page-by-page to SSD. This is the safe first-stage
-    paging implementation and provides resumable optimizer state without ever
-    assembling an additional full CPU state dict. Accelerator-resident moment
-    eviction can be layered on this contract by backend-specific trainers.
+    Each optimizer has an isolated working directory. An explicit state_dict()
+    freezes all written pages with hard links (copies if unsupported). Subsequent
+    updates use atomic replacement, so older checkpoints remain resumable.
     """
     def __init__(self, named_parameters, *, page_dir: str, page_capacity: int = 8,
-                 layer_to_group: dict[int, int] | None = None, **kwargs):
+                 layer_to_group: dict[int, int] | None = None, embedding_lr_scale=1.0,
+                 no_decay_ids=None, **kwargs):
         named = [(name, p) for name, p in named_parameters if p.requires_grad]
         self._names = {id(p): name for name, p in named}
         self._param_by_name = {name: p for name, p in named}
-        self._dirty_expert_params = set()
-        self.page_store = PagedOptimizerState(page_dir, capacity=page_capacity)
-        self._hydrated_pages = set()
+        self._root = os.path.abspath(page_dir)
+        os.makedirs(self._root, exist_ok=True)
+        self._work = tempfile.TemporaryDirectory(prefix="adam-work-", dir=self._root)
+        self.page_store = PagedOptimizerState(self._work.name, capacity=page_capacity)
+        self._written = set()
+        self._snapshot = None
+        self.peak_live_expert_state_bytes = 0
         self._layer_to_group = {int(k): int(v) for k, v in (layer_to_group or {}).items()}
         # Keep the canonical two-group decay policy when callers provide a
         # model's named parameters.  Explicit ``params`` remains supported for
@@ -95,14 +112,15 @@ class PagedAdamW(torch.optim.AdamW):
         if "params" not in kwargs:
             decay, no_decay = [], []
             for name, p in named:
-                if p.ndim < 2 or "norm" in name.lower() or "bias" in name.lower() or "embed" in name.lower():
+                skip = id(p) in no_decay_ids if no_decay_ids is not None else (
+                    p.ndim < 2 or name.endswith(("embed_tokens.weight", "norm.weight", ".bias")))
+                if skip:
                     no_decay.append(p)
                 else:
                     decay.append(p)
-            super().__init__([
-                {"params": decay, "weight_decay": float(kwargs.pop("weight_decay", 0.01))},
-                {"params": no_decay, "weight_decay": 0.0},
-            ], **kwargs)
+            groups = _adam_groups(decay, no_decay, self._names, kwargs.pop("weight_decay", 0.01),
+                                  kwargs.get("lr", 0.001), embedding_lr_scale)
+            super().__init__(groups, **kwargs)
         else:
             super().__init__([p for _, p in named], **kwargs)
 
@@ -119,131 +137,136 @@ class PagedAdamW(torch.optim.AdamW):
         group = self._layer_to_group.get(li, li)
         return PageKey(li, group, eid, "adam")
 
+    def _partition(self):
+        """Group by real parameter identity, also after a master-weight swap."""
+        pages = {}
+        for index, group in enumerate(self.param_groups):
+            for param in group["params"]:
+                name = self._names.get(id(param), "")
+                key = self._page_key(name)
+                suffix = name.split(f"experts.{key.expert}.", 1)[-1] if key else name
+                pages.setdefault(key, []).append((index, suffix, param))
+        return pages
+
     @torch.no_grad()
     def step(self, closure=None):
-        # Resume expert moments lazily, one page at a time.  This avoids a
-        # full CPU optimizer-state clone while preserving AdamW continuity.
-        by_page = {}
-        for name, p in self._param_by_name.items():
-            key = self._page_key(name)
-            if key is None or p.grad is None:
-                continue
-            self._dirty_expert_params.add(p)
-            if key in self._hydrated_pages:
-                continue
-            suffix = name.split(f"experts.{key.expert}.", 1)[-1]
-            by_page.setdefault(key, {})[suffix] = p
-        for key, params in by_page.items():
-            if not self.page_store.store.has(PageKey(key.layer, key.group, key.expert, "adam")):
-                self._hydrated_pages.add(key)
-                continue
-            loaded = self.page_store.load(key, params)
-            for suffix, param in params.items():
-                state = self.state[param]
-                state["step"] = torch.tensor(
-                    float(loaded.get("step", 0)), device=param.device
-                )
-                state["exp_avg"] = loaded["exp_avg"][suffix].to(param.device, param.dtype)
-                state["exp_avg_sq"] = loaded["exp_avg_sq"][suffix].to(param.device, param.dtype)
-            self._hydrated_pages.add(key)
-        # Expert pages may have moved between CPU and accelerator residency
-        # since the previous microbatch.  Keep live Adam tensors colocated
-        # with their parameter before invoking the fused/foreach update.
-        for param in self._dirty_expert_params:
-            state = self.state.get(param)
-            if not state or "exp_avg" not in state:
-                continue
-            if state["exp_avg"].device != param.device:
-                state["exp_avg"] = state["exp_avg"].to(param.device, param.dtype)
-            if state["exp_avg_sq"].device != param.device:
-                state["exp_avg_sq"] = state["exp_avg_sq"].to(param.device, param.dtype)
-            if torch.is_tensor(state.get("step")) and state["step"].device != param.device:
-                state["step"] = state["step"].to(param.device)
-        loss = super().step(closure)
-        grouped = {}
-        for group in self.param_groups:
-            for p in group["params"]:
-                if p not in self._dirty_expert_params:
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+        groups = self.param_groups
+        try:
+            for key, members in self._partition().items():
+                if not any(p.grad is not None for _, _, p in members):
                     continue
-                name = self._names.get(id(p), "")
-                key = self._page_key(name)
-                state = self.state.get(p)
-                if key is None or not state or "exp_avg" not in state:
-                    continue
-                suffix = name.split(f"experts.{key.expert}.", 1)[-1]
-                page = grouped.setdefault(key, {"exp_avg": {}, "exp_avg_sq": {}, "step": 0})
-                page["exp_avg"][suffix] = state["exp_avg"]
-                page["exp_avg_sq"][suffix] = state["exp_avg_sq"]
-                page["step"] = max(int(page["step"]), int(state.get("step", 0)))
-        for key, state in grouped.items():
-            self.page_store.save(key, state, step=state.get("step", 0))
-        self._dirty_expert_params.clear()
+                # AdamW keeps a per-tensor step, so disjoint groups can use the
+                # native kernel independently. No implicit zero gradients.
+                selected = [dict(group, params=[]) for group in groups]
+                for i, _, p in members:
+                    selected[i]["params"].append(p)
+                self.param_groups = selected
+                if key is not None and key in self._written:
+                    self._hydrate(key, members)
+                super().step()
+                if key is not None:
+                    self._persist(key, members)
+        finally:
+            self.param_groups = groups
         return loss
 
-    def state_dict(self):
-        """Return the regular AdamW state plus paging metadata.
+    def _hydrate(self, key, members):
+        params = {suffix: p for _, suffix, p in members}
+        saved = self.page_store.load(key, params, required=True)
+        for i, suffix, p in members:
+            if suffix not in saved["exp_avg"]:
+                continue  # this tensor has never received a gradient
+            group = self.param_groups[i]
+            device = p.device if group.get("capturable") or group.get("fused") else "cpu"
+            state = self.state[p]
+            state["step"] = torch.tensor(float(saved["steps"][suffix]), device=device)
+            for field in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq"):
+                if field == "max_exp_avg_sq" and not group.get("amsgrad"):
+                    continue
+                state[field] = saved[field][suffix].to(device=p.device, dtype=p.dtype)
 
-        Moments are already persisted per expert page.  Omitting those entries
-        from the serialized PyTorch state is important: calling
-        ``optimizer.state_dict()`` must not create a second full CPU copy of
-        all expert moments, which would defeat SSD paging for large MoE
-        checkpoints.  Non-expert state and the normal parameter-group layout
-        remain fully PyTorch-compatible; expert pages are hydrated lazily on
-        the first update after resume.
-        """
+    def _persist(self, key, members):
+        page = {"exp_avg": {}, "exp_avg_sq": {}, "max_exp_avg_sq": {}, "steps": {}}
+        size = 0
+        for _, suffix, p in members:
+            state = self.state.get(p)
+            if not state:
+                continue
+            page["steps"][suffix] = int(state["step"])
+            for field in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq"):
+                if field in state:
+                    value = state[field]
+                    page[field][suffix] = value
+                    size += value.numel() * value.element_size()
+        if not page["steps"]:
+            return
+        self.peak_live_expert_state_bytes = max(self.peak_live_expert_state_bytes, size)
+        self.page_store.save(key, page, step=max(page["steps"].values()))
+        self._written.add(key)
+        self._snapshot = None
+        for _, _, p in members:
+            self.state.pop(p, None)
+
+    @staticmethod
+    def _link(source, destination):
+        try:
+            os.link(source, destination)
+        except OSError:
+            shutil.copyfile(source, destination)
+
+    def state_dict(self):
         payload = super().state_dict()
-        # ``Optimizer.state_dict`` replaces parameter objects with compact
-        # integer ids in param-group order.  Reconstruct that mapping without
-        # touching tensor data and remove only expert entries.
-        param_ids = []
-        for serialized_group, live_group in zip(
-            payload.get("param_groups", []), self.param_groups
-        ):
-            param_ids.extend(zip(serialized_group.get("params", []), live_group.get("params", [])))
-        expert_state_ids = set()
-        for serialized_id, param in param_ids:
-            name = self._names.get(id(param), "")
-            if self._page_key(name) is not None:
-                expert_state_ids.add(serialized_id)
-        if expert_state_ids:
-            payload["state"] = {
-                key: value for key, value in payload.get("state", {}).items()
-                if key not in expert_state_ids
-            }
+        if self._snapshot is None and self._written:
+            directory = tempfile.mkdtemp(prefix="adam-snapshot-", dir=self._root)
+            for key in self._written:
+                self._link(self.page_store.store.path(key), os.path.join(directory, key.filename()))
+            self._snapshot = os.path.basename(directory)
         payload["chronos_paging"] = {
-            "page_dir": self.page_store.store.root_dir,
+            "page_dir": self._root, "snapshot": self._snapshot,
             "stats": self.page_store.store.summary(),
-            "expert_pages": [
-                key.filename() for key in self.page_store.store._cache.keys()
-                if key.kind == "adam"
-            ],
+            "expert_pages": sorted(key.filename() for key in self._written),
         }
         return payload
 
     @torch.no_grad()
     def evict_expert_moments(self) -> None:
-        """Drop accelerator/CPU Adam moments already persisted as pages.
-
-        This is called after an optimizer step in paged training.  The next
-        step hydrates only experts that receive gradients, so optimizer memory
-        follows the active working set instead of monotonically growing to all
-        experts.  Non-expert state remains resident.
-        """
-        expert_params = []
-        for param in list(self.state):
-            name = self._names.get(id(param), "")
-            if self._page_key(name) is not None:
-                expert_params.append(param)
-        for param in expert_params:
-            self.state.pop(param, None)
-        self._hydrated_pages.clear()
-        self._dirty_expert_params.clear()
+        """Also support importing a full conventional AdamW state."""
+        if not any(self._page_key(self._names.get(id(p), "")) for p in self.state):
+            return
+        for key, members in self._partition().items():
+            if key is not None:
+                self._persist(key, members)
 
     def load_state_dict(self, state_dict):
-        # Older checkpoints may not carry the optional paging envelope.
         payload = dict(state_dict)
-        payload.pop("chronos_paging", None)
-        return super().load_state_dict(payload)
+        envelope = payload.pop("chronos_paging", {})
+        keys = {key.filename(): key for key in self._partition() if key is not None}
+        snap = envelope.get("snapshot")
+        if snap is not None and (not snap.startswith("adam-snapshot-") or os.path.basename(snap) != snap):
+            raise ValueError("Invalid optimizer snapshot directory")
+        # Deliberately use the configured root. A relocated checkpoint must
+        # carry its snapshot subdirectory, never a path picked by the payload.
+        source = os.path.join(self._root, snap) if snap else self._root
+        names = set(envelope.get("expert_pages", []))
+        if envelope and "snapshot" not in envelope:
+            # Legacy manifests only listed the last entries of the CPU LRU.
+            names.update(n for n in keys if os.path.isfile(os.path.join(source, n)))
+        if not names.issubset(keys):
+            raise ValueError("Unexpected expert page in optimizer checkpoint")
+        work = tempfile.TemporaryDirectory(prefix="adam-work-", dir=self._root)
+        for name in names:
+            self._link(os.path.join(source, name), os.path.join(work.name, name))
+        result = super().load_state_dict(payload)
+        self.page_store = PagedOptimizerState(work.name, capacity=self.page_store.store.capacity)
+        self._work = work
+        self._written = {keys[n] for n in names}
+        self._snapshot = snap
+        self.evict_expert_moments()
+        return result
 
 
 def build_paged_optimizer(model: nn.Module, lr: float, *, page_dir: str,
@@ -265,10 +288,11 @@ def build_paged_optimizer(model: nn.Module, lr: float, *, page_dir: str,
     for name, param in model.named_parameters():
         if ".experts." in name:
             try:
-                eid = int(name.split(".experts.", 1)[1].split(".", 1)[0])
+                layer, suffix = name.split(".experts.", 1)
+                eid = (layer, int(suffix.split(".", 1)[0]))
             except (IndexError, ValueError):
                 eid = -1
-            expert_sizes[eid] = expert_sizes.get(eid, 0) + int(param.numel() * 4)
+            expert_sizes[eid] = expert_sizes.get(eid, 0) + 2 * param.numel() * max(4, param.element_size())
     expert_bytes = max(expert_sizes.values(), default=1)
     page_capacity = max(1, int((page_mb * 1024 * 1024) / expert_bytes))
     # Keep a modest upper bound so an over-large page_size does not defeat
@@ -278,6 +302,8 @@ def build_paged_optimizer(model: nn.Module, lr: float, *, page_dir: str,
         model.named_parameters(), page_dir=page_dir,
         page_capacity=page_capacity,
         layer_to_group=layer_to_group,
+        no_decay_ids={id(p) for p in _decay_groups(model)[1]},
+        embedding_lr_scale=getattr(cfg, "embedding_lr_scale", 1.0),
         lr=float(lr), weight_decay=float(weight_decay), betas=betas, eps=eps,
     )
 
@@ -351,4 +377,4 @@ def get_lr(
 def apply_lr(optimizer: torch.optim.Optimizer, lr: float) -> None:
     """Set the learning rate on every param-group in `optimizer`."""
     for g in optimizer.param_groups:
-        g["lr"] = float(lr)
+        g["lr"] = float(lr) * g.get("lr_scale", 1.0)

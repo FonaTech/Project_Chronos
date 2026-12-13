@@ -14,7 +14,7 @@ if _repo_root not in sys.path:
 from chronos.expert_clusters import (  # noqa: E402
     cluster_membership, contiguous_clusters, expert_to_cluster, resolve_cluster_count,
 )
-from chronos.residency_planner import NextUsePlanner  # noqa: E402
+from chronos.residency_planner import ForecastPlanner, NextUsePlanner  # noqa: E402
 
 
 # ── planner ───────────────────────────────────────────────────────
@@ -69,6 +69,26 @@ def test_planner_prefetch_is_bounded_by_spare_slots():
     assert p.prefetch_plan({1, 6, 7}, capacity=3) == [2, 3]
     assert p.prefetch_plan({1, 2, 3}, capacity=3) == []
     assert p.prefetch_plan({1}, capacity=2) == [2]
+
+
+def test_forecast_admission_protects_pending_and_consumes_each_group_once():
+    p = ForecastPlanner(4)
+    p.begin_forward("single")
+    p.forecast([[.51, .49, 0, 0], [0, 0, 99, 1]], start_layer=1)
+    assert p.upcoming(2) == [2, 0]
+    assert p.prefetch_plan({1, 3}, capacity=2) == [2]
+    assert p.prefetch_plan(set(), capacity=0) == []
+    p.access(2, 0, 2, pending=[3])
+    assert p.upcoming(2) == [0, 1]
+    assert p.victim([3, 0, 1, 2]) == 2
+    before = p.evict_key(2)
+    p.access(2, 1, 2)
+    assert p.evict_key(2) == before
+    p.end_forward()
+    p.begin_forward("single")
+    assert p.upcoming() == [2]
+    p.forecast([[math.nan, 0, 0, 0]])
+    assert p.upcoming() == [2]
 
 
 def test_planner_dedupes_loader_and_touch_reports():

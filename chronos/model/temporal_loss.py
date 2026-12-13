@@ -4,6 +4,17 @@ import torch
 import torch.nn.functional as F
 
 
+def real_token_mask_torch(labels: torch.Tensor, *, aligned: bool = False) -> torch.Tensor:
+    """``[B, S]`` bool real-token mask of a right-padded batch (HF labels: the
+    loss shifts).  A row's real tokens end at its last supervised label; later
+    positions are padding.  Prompt tokens stay real.  Same rule as the MLX
+    ``trainer.real_token_mask(labels)``. With pre-shifted preference labels
+    the final target may also appear one position later in the input."""
+    pos = torch.arange(labels.shape[1], device=labels.device)
+    last = torch.where(labels != -100, pos[None, :], torch.full_like(labels, -1)).max(dim=1).values
+    return (last[:, None] >= 0) & (pos[None, :] <= (last + int(aligned))[:, None])
+
+
 def _lookahead_groups(lookahead_probs: torch.Tensor) -> torch.Tensor:
     """Normalize legacy 4-D and v2 group-aware 5-D predictions."""
     if lookahead_probs.dim() == 4:
@@ -157,9 +168,10 @@ def cluster_locality_loss(
     marginal = (pw * weight[:, None]).sum(dim=0)
     log_c = math.log(int(membership.shape[1]))
     if budget > 0:      # budget objective: balance over clusters + mass outside each window's top clusters
-        return 1.0 - _entropy(marginal) / log_c + (cluster_spill(pw, budget) * weight).sum()
+        loss = 1.0 - _entropy(marginal) / log_c + (cluster_spill(pw, budget) * weight).sum()
+        return torch.where(weight.sum() > 0, loss, 0.0)
     mutual = _entropy(marginal) - (_entropy(pw) * weight).sum()
-    return 1.0 - mutual / log_c
+    return torch.where(weight.sum() > 0, 1.0 - mutual / log_c, 0.0)
 
 
 def segment_cluster_loss(router_4d: torch.Tensor, membership: torch.Tensor, segments,
@@ -191,13 +203,15 @@ def segment_cluster_loss(router_4d: torch.Tensor, membership: torch.Tensor, segm
     idx = torch.as_tensor(inv, device=router_4d.device, dtype=torch.long)
     total = mass.new_zeros(n, C).index_add(0, idx, mass * m[:, None])
     count = mass.new_zeros(n).index_add(0, idx, m)
+    enough = (count > 0).sum() > 1
     ps = total / count.clamp_min(1.0)[:, None]
     weight = count / count.sum().clamp_min(1.0)
     marginal = (ps * weight[:, None]).sum(dim=0)
     if budget > 0:      # budget objective (see cluster_locality_loss)
-        return 1.0 - _entropy(marginal) / math.log(C) + (cluster_spill(ps, budget) * weight).sum()
+        loss = 1.0 - _entropy(marginal) / math.log(C) + (cluster_spill(ps, budget) * weight).sum()
+        return torch.where(enough, loss, 0.0)
     mutual = _entropy(marginal) - (_entropy(ps) * weight).sum()
-    return 1.0 - mutual / math.log(C)
+    return torch.where(enough, 1.0 - mutual / math.log(C), 0.0)
 
 
 def cluster_routing_metrics(router_4d: torch.Tensor, membership: torch.Tensor, top_k: int,

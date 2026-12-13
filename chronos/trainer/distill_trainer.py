@@ -28,12 +28,9 @@ from chronos.data.flexible_dataset import (
 
 from chronos.model.config import ChronosConfig
 from chronos.model.model_chronos import ChronosForCausalLM
-from chronos.model.temporal_loss import lookahead_supervision_loss
-from chronos.trainer.optim_utils import get_lr
+from chronos.trainer.supervised import supervised_forward, supervised_backward
 from chronos.trainer.loss_mixin import (
     chronos_loss_term,
-    collect_router_probs,
-    router_kl_anchor,
     capture_reference_routing,
 )
 from chronos.model.checkpoint import save_state_dict_with_config
@@ -42,7 +39,6 @@ from chronos.trainer.device_utils import (
     configure_cpu_threads,
     dataloader_kwargs,
     grad_scaler,
-    optimizer_step_with_scaler,
     runtime_summary,
 )
 from chronos.trainer.paged_store import PagedTrainingController
@@ -51,8 +47,10 @@ from chronos.trainer.paged_store import PagedTrainingController
 def distillation_kl(student_logits: torch.Tensor, teacher_logits: torch.Tensor,
                     T: float = 4.0, ignore_mask: torch.Tensor = None) -> torch.Tensor:
     """Temperature-scaled KL divergence; caller is responsible for masking."""
-    s = F.log_softmax(student_logits / T, dim=-1)
-    t = F.softmax(teacher_logits / T, dim=-1).detach()
+    if T <= 0:
+        raise ValueError("distillation temperature must be positive")
+    s = F.log_softmax(student_logits.float() / T, dim=-1)
+    t = F.softmax(teacher_logits.float() / T, dim=-1).detach()
     kl = F.kl_div(s, t, reduction="none").sum(dim=-1)  # [B, S]
     if ignore_mask is not None:
         kl = kl * ignore_mask
@@ -120,8 +118,6 @@ class ChronosDistillTrainer:
             return (out[0].logits if isinstance(out, tuple) else out.logits).detach()
 
     def train_step(self, input_ids, labels, step, total_steps, *, modality_inputs=None, modality_mask=None):
-        if hasattr(self.model.model, "recurrent_controller"):
-            self.model.model.recurrent_controller.set_training_progress(step, total_steps)
         input_ids = input_ids.to(self.device)
         labels = labels.to(self.device)
         if modality_inputs:
@@ -129,11 +125,7 @@ class ChronosDistillTrainer:
         if modality_mask is not None:
             modality_mask = modality_mask.to(self.device)
 
-        lr = get_lr(step, total_steps, self.args.learning_rate)
-        for pg in self.optimizer.param_groups:
-            pg["lr"] = lr
-
-        with self.autocast_ctx:
+        with supervised_forward(self, step, total_steps), self.autocast_ctx:
             paged_masks = self.paged_training.masks_for_forward(self.device)
             result = self.model(
                 input_ids, labels=labels,
@@ -156,70 +148,40 @@ class ChronosDistillTrainer:
             else:
                 student_logits_kd = student_logits
             # Align seq len
-            S = min(teacher_logits.shape[1], student_logits_kd.shape[1])
+            S = min(teacher_logits.shape[1], student_logits_kd.shape[1], labels.shape[1] - 1)
             teacher_logits = teacher_logits[:, :S, :]
             student_logits_kd = student_logits_kd[:, :S, :]
 
-            # Loss mask = positions where label != -100
-            ignore_mask = (labels[:, :S] != -100).float() if labels.shape[1] >= S else None
+            # A causal logit at t predicts label t+1, including the first reply token.
+            ignore_mask = labels[:, 1:S+1].ne(-100).float()
             kd = distillation_kl(
                 student_logits_kd, teacher_logits,
                 T=self.temperature, ignore_mask=ignore_mask,
             )
 
             base = self.alpha * kd + (1.0 - self.alpha) * ce_loss
+            metrics = {}
             loss = chronos_loss_term(
                 self.model, base, lookahead_probs, self.config,
-                aux_loss=outputs.aux_loss,
+                aux_loss=outputs.aux_loss, input_ids=input_ids, labels=labels,
+                router_ref=self._router_ref, metrics=metrics,
             )
 
-            anc_val = 0.0
-            lam = float(getattr(self.config, "lambda_router_anchor", 0.0))
-            if lam > 0.0 and self._router_ref is not None:
-                r4 = collect_router_probs(self.model)
-                if r4 is not None and r4.shape[1] > 1:
-                    cur = r4.mean(dim=2)
-                    ref = self._router_ref
-                    T_ax = min(cur.shape[1], ref.shape[1])
-                    B = min(cur.shape[0], ref.shape[0])
-                    anc = router_kl_anchor(cur[:B, :T_ax, :], ref[:B, :T_ax, :], lam)
-                    loss = loss + anc
-                    anc_val = float(anc.item())
-
-            la_val = 0.0
-            r4 = collect_router_probs(self.model)
-            if (r4 is not None and r4.shape[1] > 1
-                    and lookahead_probs is not None
-                    and self.config.lookahead_steps > 0):
-                la_val = float(lookahead_supervision_loss(
-                    lookahead_probs, r4.mean(dim=2).detach(),
-                    self.config.lookahead_steps,
-                ).item())
-
-            loss = loss / self.args.accumulation_steps
-
-        self.scaler.scale(loss).backward()
-        if step % self.args.accumulation_steps == 0:
-            optimizer_step_with_scaler(
-                self.scaler,
-                self.optimizer,
-                self.model.parameters(),
-                self.args.grad_clip,
-            )
-            self.paged_training.observe()
-
+        supervised_backward(self, loss, labels, step, total_steps)
         return {
-            "loss": float(loss.item() * self.args.accumulation_steps),
+            "loss": float(loss.item()),
             "kd": float(kd.item()),
             "ce": float(ce_loss.item()),
-            "la": la_val,
-            "anchor": anc_val,
+            "la": float(metrics.get("lookahead", 0.0)),
+            "anchor": float(metrics.get("anchor", 0.0)),
         }
 
     def train_epoch(self, epoch, loader, iters, start_step=0, max_steps=None):
         self.model.train()
         cap = int(max_steps) if max_steps is not None else None
-        total_steps = cap or (self.args.epochs * iters)
+        total_steps = self.args.epochs * iters
+        if cap is not None:
+            total_steps = min(total_steps, cap)
         for local_step, batch in enumerate(loader, start=1):
             if local_step > iters:
                 break
@@ -248,7 +210,8 @@ class ChronosDistillTrainer:
         os.makedirs(self.args.save_dir, exist_ok=True)
         ckp = os.path.join(self.args.save_dir, f"distill_{self.config.hidden_size}_moe.pth")
         self.model.eval()
-        save_state_dict_with_config(self.model, ckp, self.config, stage="distill")
+        save_state_dict_with_config(self.model, ckp, self.config,
+                                    tokenizer_path=getattr(self.args, "tokenizer_path", None), stage="distill")
         self.model.train()
 
 

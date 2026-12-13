@@ -13,6 +13,7 @@ from chronos.model.checkpoint import (
     chronos_config_from_checkpoint,
     load_checkpoint_state_dict,
     load_state_dict_controlled,
+    resolve_checkpoint_tokenizer,
     save_state_dict_with_config,
 )
 from chronos.trainer.optim_utils import get_lr
@@ -27,7 +28,7 @@ try:
     from chronos.mlx.moe import ChronosMLXMOE
     from chronos.mlx.multimodal import batch_modalities
     from chronos.mlx.training.io import mlx_state_to_torch
-    from chronos.mlx.training.optim import MixedPrecisionAdamW
+    from chronos.mlx.training.optim import MixedPrecisionAdamW, build_optimizer
 except ModuleNotFoundError:
     mx = None
     nn = None
@@ -47,7 +48,7 @@ def _ids_to_mx(x) -> mx.array:
     return mx.array(x).astype(mx.int32)
 
 
-def _check_ids_in_vocab(ids, vocab_size: int, where: str) -> None:
+def _check_ids_in_vocab(ids, vocab_size: int, where: str, *, ignore_index=None) -> None:
     """Raise instead of reading outside the embedding table.
 
     MLX does not bounds-check gathers, so an id >= vocab_size reads whatever memory follows the table
@@ -56,6 +57,10 @@ def _check_ids_in_vocab(ids, vocab_size: int, where: str) -> None:
     arr = ids.detach().cpu().numpy() if isinstance(ids, torch.Tensor) else np.asarray(ids)
     if arr.dtype.kind not in "iu" or arr.size == 0:
         return
+    if ignore_index is not None:
+        arr = arr[arr != ignore_index]
+        if not arr.size:
+            return
     low, high = int(arr.min()), int(arr.max())
     if low < 0 or high >= int(vocab_size):
         raise ValueError(f"{where}: token ids span [{low}, {high}] but the model's vocab_size is {int(vocab_size)}; "
@@ -65,11 +70,15 @@ def _check_ids_in_vocab(ids, vocab_size: int, where: str) -> None:
 def _check_batch_ids(batch, vocab_size: int, stage: str) -> None:
     """Range-check the input ids of one stage batch (a tuple, a multimodal dict or a DPO pair)."""
     if isinstance(batch, dict):
-        for key in ("input_ids", "x_chosen", "x_rejected"):
+        for key in ("input_ids", "x_chosen", "x_rejected", "y_chosen", "y_rejected"):
             if key in batch:
                 _check_ids_in_vocab(batch[key], vocab_size, f"{stage} batch[{key!r}]")
+        if "labels" in batch:
+            _check_ids_in_vocab(batch["labels"], vocab_size, f"{stage} labels", ignore_index=-100)
     elif isinstance(batch, (tuple, list)) and batch:
         _check_ids_in_vocab(batch[0], vocab_size, f"{stage} batch ids")
+        if len(batch) > 1:
+            _check_ids_in_vocab(batch[1], vocab_size, f"{stage} labels", ignore_index=-100)
 
 
 
@@ -101,11 +110,7 @@ def _masked_lm_loss_aligned(logits: mx.array, labels: mx.array) -> mx.array:
 def _gather_token_logprobs(logits: mx.array, labels: mx.array) -> mx.array:
     labels = labels.astype(mx.int32)
     logits = _f32(logits)
-    log_probs = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
-    flat = log_probs.reshape(-1, log_probs.shape[-1])
-    idx = labels.reshape(-1)
-    rows = mx.arange(idx.shape[0])
-    return flat[rows, idx].reshape(labels.shape)
+    return -nn.losses.cross_entropy(logits, labels, reduction="none")
 
 
 def _aligned_sequence_logprob(
@@ -115,7 +120,8 @@ def _aligned_sequence_logprob(
     *,
     average: bool = False,
 ) -> mx.array:
-    tok_lp = _gather_token_logprobs(logits, labels)
+    # Ignored preference targets may carry -100, never a vocabulary index.
+    tok_lp = _gather_token_logprobs(logits, mx.where(mask > 0, labels, 0))
     mask = mask.astype(mx.float32)
     total = (tok_lp * mask).sum(axis=1)
     if average:
@@ -251,15 +257,28 @@ def _moe_probs(layers, attr: str) -> mx.array | None:
     return mx.stack(probs, axis=2) if probs else None
 
 
-def _dispatch_mass(router_4d: mx.array, top_k: int) -> mx.array:
+def _dispatch_mask(model, router):
+    """Selections in physical-layer / iteration order, including shared and reduced k."""
+    ids = [idx for layer in getattr(model, "layers", [])
+           for idx in getattr(getattr(layer, "mlp", None), "iteration_topk_indices", ())]
+    if not ids:
+        return None
+    if len(ids) != router.shape[2]:
+        raise ValueError("route ids and router probabilities describe different dispatches")
+    experts = mx.arange(router.shape[-1])
+    return mx.stack([(idx[..., None] == experts).any(axis=-2) for idx in ids], axis=2)
+
+
+def _dispatch_mass(router_4d: mx.array, top_k: int, selected=None) -> mx.array:
     """Router probabilities kept on each dispatch's top-k experts and renormalized; the gradient reaches those k
     entries.  Torch twin: ``chronos.model.temporal_loss.dispatch_mass``."""
     E = int(router_4d.shape[-1])
     k = max(1, min(int(top_k or 1), E))
-    idx = mx.stop_gradient(mx.argpartition(-router_4d, kth=k - 1, axis=-1)[..., :k])
-    keep = (idx[..., None] == mx.arange(E)).astype(router_4d.dtype).sum(axis=-2)
-    sel = router_4d * keep
-    return sel / mx.maximum(sel.sum(axis=-1, keepdims=True), 1e-9)
+    if selected is None:
+        idx = mx.stop_gradient(mx.argpartition(-router_4d, kth=k - 1, axis=-1)[..., :k])
+        selected = (idx[..., None] == mx.arange(E)).any(axis=-2)
+    sel = router_4d * selected
+    return sel / mx.maximum(sel.sum(axis=-1, keepdims=True), 1e-20)
 
 
 def _cluster_spill(p: mx.array, budget: int) -> mx.array:
@@ -303,9 +322,10 @@ def _cluster_locality_loss(router_4d: mx.array, membership: mx.array, window: in
     weight = count / mx.maximum(count.sum(), 1.0)
     marginal = (pw * weight[:, None]).sum(axis=0)
     if budget > 0:
-        return 1.0 - entropy(marginal) / math.log(C) + (_cluster_spill(pw, budget) * weight).sum()
+        loss = 1.0 - entropy(marginal) / math.log(C) + (_cluster_spill(pw, budget) * weight).sum()
+        return mx.where(count.sum() > 0, loss, mx.zeros(()))
     mutual = entropy(marginal) - (entropy(pw) * weight).sum()
-    return 1.0 - mutual / math.log(C)
+    return mx.where(count.sum() > 0, 1.0 - mutual / math.log(C), mx.zeros(()))
 
 
 def _segment_cluster_loss(router_4d: mx.array, membership: mx.array, segments,
@@ -316,7 +336,7 @@ def _segment_cluster_loss(router_4d: mx.array, membership: mx.array, segments,
 
     ``segments`` ``[B, S]`` comes from ``chronos.expert_clusters.segment_ids`` (NumPy) or
     ``segment_ids_mx``: the token stream's own document separators, no label or task token.  Ids stay
-    below ``S``, so ``row * S + id`` indexes ``B * S`` segment slots; unused slots have weight 0.  Each
+    non-decreasing within a row. Segment totals occupy the final position of each run. Each
     segment's cluster mass is pooled over its real tokens and every dispatch; segments weigh by
     real-token count.  A batch with a single segment gives 0, as in the Torch twin."""
     B, S, V, E = router_4d.shape
@@ -324,14 +344,22 @@ def _segment_cluster_loss(router_4d: mx.array, membership: mx.array, segments,
     if C <= 1:
         return mx.zeros(())
     seg = (segments if isinstance(segments, mx.array) else mx.array(segments)).astype(mx.int32)
-    slots = B * S
-    idx = (seg + (mx.arange(B, dtype=mx.int32) * S)[:, None]).reshape(-1)
-    mass = (router_4d.astype(mx.float32).reshape(-1, E) @ membership).reshape(B * S, V, C).mean(axis=1)
-    m = (mx.ones((B * S,), mx.float32) if token_mask is None
-        else token_mask.reshape(B * S).astype(mx.float32))
-    total = mx.zeros((slots, C), mx.float32).at[idx].add(mass * m[:, None])
-    count = mx.zeros((slots,), mx.float32).at[idx].add(m)
-    present = mx.zeros((slots,), mx.float32).at[idx].add(mx.ones((B * S,), mx.float32))   # padding counts
+    mass = router_4d.astype(mx.float32).mean(axis=2) @ membership
+    m = mx.ones((B, S), mx.float32) if token_mask is None else token_mask.astype(mx.float32)
+    # Parallel segmented scan. The old scatter-add accumulated in an
+    # unspecified order on Metal, occasionally changing a top-cluster tie
+    # or a BF16 gate gradient on the very same batch.
+    values = mx.concatenate([mass * m[..., None], m[..., None]], axis=-1)
+    stride = 1
+    while stride < S:
+        same = (seg[:, stride:] == seg[:, :-stride])[..., None]
+        tail = values[:, stride:] + mx.where(same, values[:, :-stride], 0.0)
+        values = mx.concatenate([values[:, :stride], tail], axis=1)
+        stride *= 2
+    ends = mx.concatenate([seg[:, :-1] != seg[:, 1:], mx.ones((B, 1), mx.bool_)], axis=1)
+    pooled = mx.where(ends[..., None], values, 0.0).reshape(B * S, C + 1)
+    total, count = pooled[:, :C], pooled[:, C]
+    enough = (count > 0).sum() > 1
     ps = total / mx.maximum(count, 1.0)[:, None]
     weight = count / mx.maximum(count.sum(), 1.0)
 
@@ -342,13 +370,14 @@ def _segment_cluster_loss(router_4d: mx.array, membership: mx.array, segments,
     marginal = (ps * weight[:, None]).sum(axis=0)
     if budget > 0:      # budget objective (see _cluster_locality_loss)
         loss = 1.0 - entropy(marginal) / math.log(C) + (_cluster_spill(ps, budget) * weight).sum()
-        return mx.where((present > 0).sum() > 1, loss, mx.zeros(()))
+        return mx.where(enough, loss, mx.zeros(()))
     mutual = entropy(marginal) - (entropy(ps) * weight).sum()
     loss = 1.0 - mutual / math.log(C)
-    return mx.where((present > 0).sum() > 1, loss, mx.zeros(()))
+    return mx.where(enough, loss, mx.zeros(()))
 
 
-def _cluster_objective(router_4d: mx.array, config, token_mask=None, input_ids=None, model=None) -> mx.array:
+def _cluster_objective(router_4d: mx.array, config, token_mask=None, input_ids=None, model=None,
+                       selected=None) -> mx.array:
     """The configured cluster-locality term: ``window`` (fixed token windows)
     or ``segment`` (documents found from ``input_ids``; window form without them).
 
@@ -363,7 +392,9 @@ def _cluster_objective(router_4d: mx.array, config, token_mask=None, input_ids=N
         if detached is not None and tuple(detached.shape) == tuple(router_4d.shape):
             router_4d = detached.astype(mx.float32)
     if str(getattr(config, "cluster_locality_mass", "soft") or "soft") == "dispatch":
-        router_4d = _dispatch_mass(router_4d.astype(mx.float32), int(config.num_experts_per_tok))
+        if selected is None:
+            selected = _dispatch_mask(model, router_4d)
+        router_4d = _dispatch_mass(router_4d.astype(mx.float32), int(config.num_experts_per_tok), selected)
     budget = cluster_budget(config)
     if cluster_locality_mode(config) == "segment" and input_ids is not None:
         segments = segment_ids_mx(input_ids, chunk=window)
@@ -411,30 +442,25 @@ def _iteration_cluster_spread(probs5: mx.array, membership: mx.array, token_mask
     return _masked_mean(spread.mean(axis=(2, 3)), token_mask)
 
 def _load_balance_loss(router_4d: mx.array, num_experts_per_tok: int,
-                       token_mask: mx.array | None = None) -> mx.array:
+                       token_mask: mx.array | None = None, selected=None) -> mx.array:
     """Switch-style ``E · Σ load·importance`` per virtual layer, summed.
 
     ``token_mask`` ``[B, S]`` (1 = real token) restricts load and importance
     to real tokens; ``None`` = every position counts (packed pretraining)."""
     B, S, L, E = router_4d.shape
     top_k = max(1, min(int(num_experts_per_tok or 1), E))
-    total = mx.zeros(())
-    w = None
-    if token_mask is not None:
-        w = token_mask.reshape(B * S).astype(router_4d.dtype)
+    if selected is None:
+        idx = mx.argpartition(-router_4d, kth=top_k - 1, axis=-1)[..., :top_k]
+        selected = (idx[..., None] == mx.arange(E)).any(axis=-2)
+    if token_mask is None:
+        load = selected.astype(router_4d.dtype).mean(axis=(0, 1))
+        importance = router_4d.mean(axis=(0, 1))
+    else:
+        w = token_mask.astype(router_4d.dtype)[..., None, None]
         w = w / mx.maximum(w.sum(), 1.0)
-    for li in range(L):
-        scores = router_4d[:, :, li, :].reshape(B * S, E)
-        topk_idx = mx.argpartition(-scores, kth=top_k - 1, axis=-1)[:, :top_k]
-        selected = (topk_idx[..., None] == mx.arange(E)).astype(scores.dtype)
-        if w is None:
-            load = selected.mean(axis=0)  # [K, E], matching the PyTorch trainer
-            importance = scores.mean(axis=0)
-        else:
-            load = (selected * w[:, None, None]).sum(axis=0)
-            importance = (scores * w[:, None]).sum(axis=0)
-        total = total + (load * importance).sum() * E
-    return total
+        load = (selected * w).sum(axis=(0, 1))
+        importance = (router_4d * w).sum(axis=(0, 1))
+    return (load * importance).sum() * E
 
 
 def _flatten_lookahead_groups(prediction, teacher):
@@ -457,6 +483,49 @@ def _lookahead_teacher(router, prediction, config):
         return mx.stop_gradient(router.mean(axis=2))
     start = int(config.prelude_layers)
     return mx.stop_gradient(router[:, :, start:start + prediction.shape[3], :])
+
+
+def _page_budget_loss(scores, ids, budget, history, mask=None):
+    """MLX twin of page_budget_loss. The prior never crosses a masked boundary."""
+    scores = scores.astype(mx.float32)
+    e, k = scores.shape[-1], ids.shape[-1]
+    budget = budget or min(e, 2 * k)
+    if budget >= e:
+        return mx.zeros(())
+    votes = (ids[..., None] == mx.arange(e)).any(axis=-2).astype(mx.float32).sum(axis=2)
+    rank = mx.stop_gradient(votes + .5 * scores.mean(axis=2))
+    if history and rank.shape[1] > 1:
+        last, pair = rank[:, :-1], _pair_mask(mask)
+        if pair is not None:
+            last = last * pair[..., None]
+        rank = rank + history * mx.concatenate((mx.zeros_like(rank[:, :1]), last), axis=1)
+    chosen = mx.argpartition(-rank, kth=budget - 1, axis=-1)[..., :budget]
+    hot = (chosen[..., None] == mx.arange(e)).any(axis=-2)[:, :, None, :]
+    inside = mx.where(hot, scores, -1.)
+    kth = mx.stop_gradient(mx.argpartition(-inside, kth=k - 1, axis=-1)[..., k-1:k])
+    floor = mx.take_along_axis(scores, kth, axis=-1).squeeze(-1)
+    outside = mx.max(mx.where(hot, -1., scores), axis=-1)
+    gap = mx.log(mx.maximum(outside, 1e-12)) - mx.log(mx.maximum(floor, 1e-12)) + .1
+    return _masked_mean(mx.maximum(gap, 0.).mean(axis=2), mask)
+
+
+def _current_route_loss(model, prediction, config, mask):
+    """Torch twin: current_route_loss. One vote per physical layer, uniform over its first dispatch."""
+    current = prediction[:, :, 0].astype(mx.float32)
+    losses = []
+    for layer_id, layer in enumerate(model.layers):
+        indices = getattr(getattr(layer, "mlp", None), "iteration_topk_indices", ())
+        if not indices:
+            continue
+        head = current
+        if current.ndim == 4:
+            group = max(0, min(layer_id - config.prelude_layers, current.shape[2] - 1))
+            head = current[:, :, group]
+        p = mx.take_along_axis(head, mx.stop_gradient(indices[0]), axis=-1)
+        losses.append(-mx.log(mx.maximum(p, 1e-9)).mean(axis=-1))
+    if not losses:
+        return mx.zeros(())
+    return _masked_mean(mx.stack(losses).mean(axis=0), mask)
 
 
 def _lookahead_supervision_loss(
@@ -622,7 +691,7 @@ def _offload_training_metrics(
     return out
 
 
-def _router_kl_anchor(current: mx.array, reference: mx.array | None, lambda_anchor: float) -> mx.array:
+def _router_kl_anchor(current: mx.array, reference: mx.array | None, lambda_anchor: float, token_mask=None) -> mx.array:
     if reference is None or lambda_anchor <= 0.0:
         return mx.zeros((), dtype=current.dtype)
     B = min(current.shape[0], reference.shape[0])
@@ -630,8 +699,8 @@ def _router_kl_anchor(current: mx.array, reference: mx.array | None, lambda_anch
     cur = current[:B, :S, :].astype(mx.float32)
     ref = mx.stop_gradient(reference[:B, :S, :].astype(mx.float32))
     eps = 1e-9
-    kl = (cur * (mx.log(mx.maximum(cur, eps)) - mx.log(mx.maximum(ref, eps)))).sum(axis=-1).mean()
-    return float(lambda_anchor) * kl
+    kl = (cur * (mx.log(mx.maximum(cur, eps)) - mx.log(mx.maximum(ref, eps)))).sum(axis=-1)
+    return float(lambda_anchor) * _masked_mean(kl, None if token_mask is None else token_mask[:B, :S])
 
 
 def draft_exit_active(model, config) -> bool:
@@ -660,9 +729,9 @@ def draft_exit_logits(model, input_ids, config, media=None):
 def draft_exit_kl(draft_logits: mx.array, full_logits: mx.array, keep: mx.array | None) -> mx.array:
     """Mean KL(full.detach() || draft) in FP32; ``keep`` [B, S] marks supervised logits."""
     teacher = mx.stop_gradient(full_logits.astype(mx.float32))
-    t_log = teacher - mx.logsumexp(teacher, axis=-1, keepdims=True)
+    t_log = nn.log_softmax(teacher, axis=-1)
     d32 = draft_logits.astype(mx.float32)
-    s_log = d32 - mx.logsumexp(d32, axis=-1, keepdims=True)
+    s_log = nn.log_softmax(d32, axis=-1)
     kl = (mx.exp(t_log) * (t_log - s_log)).sum(axis=-1)
     if keep is None:
         return kl.mean()
@@ -683,7 +752,7 @@ def real_token_mask(labels: mx.array, *, aligned: bool = False) -> mx.array:
     labels = mx.array(labels) if not isinstance(labels, mx.array) else labels
     pos = mx.arange(labels.shape[1])
     last = mx.max(mx.where(labels != -100, pos[None, :], -1), axis=1)
-    return pos[None, :] <= (last + (1 if aligned else 0))[:, None]
+    return (last[:, None] >= 0) & (pos[None, :] <= (last + (1 if aligned else 0))[:, None])
 
 
 def _shifted_keep(labels: mx.array) -> mx.array:
@@ -741,10 +810,24 @@ def _regularized_terms(model, base_loss, lookahead_probs, config, router_ref, me
     if router is not None:
         router = router.astype(mx.float32)
         top_k = config.num_experts_per_tok
-        add("balance_loss", config.lambda_balance, _load_balance_loss(router, top_k, token_mask))
+        selected = _dispatch_mask(model, router)
+        page_weight = getattr(config, "lambda_page_budget", 0.0)
+        if page_weight:
+            moes = [layer.mlp for layer in model.layers
+                    if getattr(getattr(layer, "mlp", None), "iteration_topk_indices", ())]
+            if moes:
+                scores = mx.stack([(m.iteration_cluster_probs or m.iteration_router_probs)[0] for m in moes], axis=2)
+                ids = mx.stack([m.iteration_topk_indices[0] for m in moes], axis=2)
+                add("page_budget_loss", page_weight,
+                    _page_budget_loss(scores, ids, config.page_budget_experts, config.page_budget_history, token_mask))
+        current_weight = getattr(config, "lambda_lookahead_current", 0.0)
+        if current_weight and lookahead_probs is not None:
+            add("lookahead_current_loss", current_weight,
+                _current_route_loss(model, lookahead_probs, config, token_mask))
+        add("balance_loss", config.lambda_balance, _load_balance_loss(router, top_k, token_mask, selected))
         if float(getattr(config, "lambda_cluster_locality", 0.0) or 0.0) > 0.0:
             add("cluster_locality_loss", config.lambda_cluster_locality,
-                _cluster_objective(router, config, token_mask, input_ids, model))
+                _cluster_objective(router, config, token_mask, input_ids, model, selected))
         if float(getattr(config, "lambda_iteration_cluster", 0.0) or 0.0) > 0.0:
             iteration_probs = _recurrent_iteration_probs(model, config)
             if iteration_probs is not None:
@@ -769,7 +852,9 @@ def _regularized_terms(model, base_loss, lookahead_probs, config, router_ref, me
                         _lookahead_union_loss(lookahead_probs, teacher, config.lookahead_steps, top_k, token_mask))
             finally:
                 _PAIR_SEGMENTS[0] = saved_pairs
-            add("anchor_loss", 1, _router_kl_anchor(mean, router_ref, config.lambda_router_anchor))
+        if router_ref is not None:
+            add("anchor_loss", 1, _router_kl_anchor(router.mean(axis=2), router_ref,
+                                                   config.lambda_router_anchor, token_mask))
     if draft_kl is not None:
         add("draft_exit_kl", getattr(config, "draft_exit_kl_coef", 0.0), draft_kl)
     loss = sum(terms.values())
@@ -793,12 +878,16 @@ def lm_ce(model, input_ids, labels, *, aligned: bool = False, need_logits: bool 
     equals the full FP32 path.  ``aligned``: labels already sit on the
     logits (no causal shift).  ``config.document_masking`` keeps attention inside
     each packed document (``segments`` from the separator tokens)."""
-    from chronos.mlx.chunked_ce import ce_chunk_for, chunked_lm_loss, chunked_shifted_lm_loss
+    from chronos.mlx.chunked_ce import ce_chunk_for, chunked_lm_loss, fused_chunked_ce
     chunk = 0 if need_logits else ce_chunk_for(model.config, int(input_ids.shape[0]) * int(input_ids.shape[1]))
     _with_document_segments(model.config, input_ids, forward_kw)
+    if "token_mask" not in forward_kw and getattr(model.config, "recurrent_enabled", False):
+        forward_kw["token_mask"] = real_token_mask(labels, aligned=aligned)
     if chunk:
         hidden, lookahead, _cache = model(input_ids, return_hidden=True, **forward_kw)
-        loss_fn = chunked_lm_loss if aligned else chunked_shifted_lm_loss
+        if not aligned:
+            hidden, labels = hidden[:, :-1, :], labels[:, 1:]
+        loss_fn = fused_chunked_ce if model.training else chunked_lm_loss
         return loss_fn(hidden, model.head_weight(), labels, chunk=chunk), lookahead, None
     logits, lookahead, _cache = model(input_ids, logits_dtype=mx.float32, **forward_kw)
     if aligned:
@@ -816,14 +905,16 @@ def validation_nll(model, ids, labels, *, aligned=False, **forward_kw):
     return float(ce.item()) * n, n
 
 
-def _ce_stage_loss(model, input_ids, labels, modality_inputs=None, modality_mask=None):
+def _ce_stage_loss(model, input_ids, labels, modality_inputs=None, modality_mask=None, router_ref=None):
     media = {"modality_inputs": modality_inputs, "modality_mask": modality_mask} if modality_inputs else None
     draft = draft_exit_logits(model, input_ids, model.config, media)
+    token_mask = real_token_mask(labels)
     base, lookahead, logits = lm_ce(model, input_ids, labels,
-        need_logits=draft is not None, **(media or {}))
+        need_logits=draft is not None, token_mask=token_mask, **(media or {}))
     draft_kl = None if draft is None else draft_exit_kl(draft, logits, _shifted_keep(labels))
     return _chronos_regularized_loss(model, base, lookahead, model.config, metrics={"ce": base, "primary": base},
-                                     draft_kl=draft_kl, token_mask=real_token_mask(labels), input_ids=input_ids)
+                                     draft_kl=draft_kl, token_mask=token_mask, input_ids=input_ids,
+                                     router_ref=router_ref)
 
 
 def _tile_media(batch, copies: int) -> dict:
@@ -848,6 +939,11 @@ def _frozen_media(frozen, media: dict) -> dict:
     return media if media and getattr(frozen, "multimodal_fusion", None) is not None else {}
 
 
+def _preference_token_mask(chosen, rejected):
+    supervised = mx.concatenate([chosen, rejected], axis=0) > 0
+    return real_token_mask(mx.where(supervised, 0, -100), aligned=True)
+
+
 def _dpo_stage_loss(model, reference, batch, beta: float = 0.1, router_ref=None):
     x_c = _ids_to_mx(batch["x_chosen"])
     x_r = _ids_to_mx(batch["x_rejected"])
@@ -857,7 +953,8 @@ def _dpo_stage_loss(model, reference, batch, beta: float = 0.1, router_ref=None)
     m_r = _ids_to_mx(batch["mask_rejected"])
     x = mx.concatenate([x_c, x_r], axis=0)
     media = _tile_media(batch, 2)            # chosen and rejected answer the same prompt media
-    logits, lookahead, _cache = model(x, logits_dtype=mx.float32, **media)
+    keep = _preference_token_mask(m_c, m_r)
+    logits, lookahead, _cache = model(x, logits_dtype=mx.float32, token_mask=keep, **media)
     B = x_c.shape[0]
     lp_c = _aligned_sequence_logprob(logits[:B], y_c, m_c)
     lp_r = _aligned_sequence_logprob(logits[B:], y_r, m_r)
@@ -868,7 +965,8 @@ def _dpo_stage_loss(model, reference, batch, beta: float = 0.1, router_ref=None)
         base = -mx.mean(nn.log_sigmoid(beta * ((lp_c - lp_r) - (ref_c - ref_r))))
     else:
         base = -mx.mean(nn.log_sigmoid(beta * (lp_c - lp_r)))
-    return _chronos_regularized_loss(model, base, lookahead, model.config, router_ref=router_ref)
+    return _chronos_regularized_loss(model, base, lookahead, model.config, router_ref=router_ref,
+                                     token_mask=keep, input_ids=x)
 
 
 def _orpo_stage_loss(model, batch, beta: float = 0.1, lambda_or: float = 0.1, router_ref=None):
@@ -879,19 +977,19 @@ def _orpo_stage_loss(model, batch, beta: float = 0.1, lambda_or: float = 0.1, ro
     m_c = _ids_to_mx(batch["mask_chosen"])
     m_r = _ids_to_mx(batch["mask_rejected"])
     x = mx.concatenate([x_c, x_r], axis=0)
-    logits, lookahead, _cache = model(x, logits_dtype=mx.float32, **_tile_media(batch, 2))
+    keep = _preference_token_mask(m_c, m_r)
+    logits, lookahead, _cache = model(x, logits_dtype=mx.float32, token_mask=keep, **_tile_media(batch, 2))
     B = x_c.shape[0]
     lp_c = _aligned_sequence_logprob(logits[:B], y_c, m_c, average=True)
     lp_r = _aligned_sequence_logprob(logits[B:], y_r, m_r, average=True)
     nll = -mx.mean(lp_c)
-    p_c = mx.clip(mx.exp(lp_c), 1e-6, 1.0 - 1e-6)
-    p_r = mx.clip(mx.exp(lp_r), 1e-6, 1.0 - 1e-6)
-    odds = (mx.log(p_c) - mx.log1p(-p_c)) - (
-        mx.log(p_r) - mx.log1p(-p_r)
-    )
+    # Keep log(p) in log space even for very unlikely responses.
+    odds = (lp_c - mx.log(mx.maximum(1 - mx.exp(lp_c), 1e-6))
+            - (lp_r - mx.log(mx.maximum(1 - mx.exp(lp_r), 1e-6))))
     or_term = -lambda_or * mx.mean(nn.log_sigmoid(beta * odds))
     base = nll + or_term
-    return _chronos_regularized_loss(model, base, lookahead, model.config, router_ref=router_ref, metrics={"primary": nll, "secondary": or_term})
+    return _chronos_regularized_loss(model, base, lookahead, model.config, router_ref=router_ref,
+                                     token_mask=keep, input_ids=x, metrics={"primary": nll, "secondary": or_term})
 
 
 def _distill_stage_loss(
@@ -907,29 +1005,33 @@ def _distill_stage_loss(
     modality_mask=None,
 ):
     media = {"modality_inputs": modality_inputs, "modality_mask": modality_mask} if modality_inputs else {}
-    logits, lookahead, _cache = model(input_ids, logits_dtype=mx.float32, **media)
+    if temperature <= 0:
+        raise ValueError("distillation temperature must be positive")
+    keep = real_token_mask(labels)
+    forward_kw = dict(media)
+    _with_document_segments(model.config, input_ids, forward_kw)
+    logits, lookahead, _cache = model(input_ids, logits_dtype=mx.float32, token_mask=keep, **forward_kw)
+    teacher_kw = _frozen_media(teacher, media)
+    if "segments" in forward_kw:
+        teacher_kw = {**teacher_kw, "segments": forward_kw["segments"]}
     t_logits, _tlp, _tcache = teacher(teacher_input_ids if teacher_input_ids is not None else input_ids,
-                                      logits_dtype=mx.float32, **_frozen_media(teacher, media))
+                                      logits_dtype=mx.float32, **teacher_kw)
     V = min(logits.shape[-1], t_logits.shape[-1])
-    S = min(logits.shape[1], t_logits.shape[1])
+    S = min(logits.shape[1], t_logits.shape[1], labels.shape[1] - 1)
     logits_kd = logits[:, :S, :V]
     t_logits = mx.stop_gradient(t_logits[:, :S, :V])
     logits_kd = _f32(logits_kd)
     t_logits = _f32(t_logits)
-    s_logp = logits_kd / temperature - mx.logsumexp(logits_kd / temperature, axis=-1, keepdims=True)
-    t_prob = mx.softmax(t_logits / temperature, axis=-1)
-    kd_tok = mx.sum(t_prob * (mx.log(mx.maximum(t_prob, 1e-12)) - s_logp), axis=-1)
-    mask = (labels[:, :S] != -100).astype(mx.float32)
+    s_logp = nn.log_softmax(logits_kd / temperature, axis=-1)
+    t_logp = nn.log_softmax(t_logits / temperature, axis=-1)
+    kd_tok = mx.sum(mx.exp(t_logp) * (t_logp - s_logp), axis=-1)
+    mask = (labels[:, 1:S+1] != -100).astype(mx.float32)
     kd = (temperature * temperature) * (kd_tok * mask).sum() / mx.maximum(mask.sum(), 1.0)
     ce = _masked_lm_loss(logits, labels)
     base = alpha * kd + (1.0 - alpha) * ce
     return _chronos_regularized_loss(model, base, lookahead, model.config, router_ref=router_ref,
                                      metrics={"primary": kd, "secondary": ce, "ce": ce},
-                                     token_mask=real_token_mask(labels))
-
-
-def _fit_teacher_input(ids: mx.array, teacher_vocab_size: int) -> mx.array:
-    return mx.where(ids >= int(teacher_vocab_size), ids % int(teacher_vocab_size), ids)
+                                     token_mask=keep, input_ids=input_ids)
 
 
 def _grpo_stage_loss(model, reference, batch, beta: float = 0.04, router_ref=None):
@@ -937,7 +1039,8 @@ def _grpo_stage_loss(model, reference, batch, beta: float = 0.04, router_ref=Non
     response_mask = mx.array(batch["response_mask"]).astype(mx.float32)
     advantages = mx.array(batch["advantages"]).astype(mx.float32)
     media = _tile_media(batch, int(ids.shape[0]))   # one prompt's media for every trajectory
-    logits, lookahead, _cache = model(ids, logits_dtype=mx.float32, **media)
+    keep = real_token_mask(mx.where(response_mask > 0, ids, -100))
+    logits, lookahead, _cache = model(ids, logits_dtype=mx.float32, token_mask=keep, **media)
     lp_tok = _shifted_token_logprobs(logits, ids)
     mask = response_mask[:, 1:]
     seq_lp = (lp_tok * mask).sum(axis=1) / mx.maximum(mask.sum(axis=1), 1.0)
@@ -947,10 +1050,11 @@ def _grpo_stage_loss(model, reference, batch, beta: float = 0.04, router_ref=Non
     if reference is not None:
         ref_logits, _ref_lp, _ref_cache = reference(ids, logits_dtype=mx.float32, **_frozen_media(reference, media))
         ref_lp_tok = mx.stop_gradient(_shifted_token_logprobs(ref_logits, ids))
-        log_ratio = ref_lp_tok - lp_tok
+        log_ratio = mx.where(mask > 0, ref_lp_tok - lp_tok, 0)
         kl = ((mx.exp(log_ratio) - log_ratio - 1.0) * mask).sum() / mx.maximum(mask.sum(), 1.0)
     base = pg_loss + float(beta) * kl
-    return _chronos_regularized_loss(model, base, lookahead, model.config, router_ref=router_ref, metrics={"primary": pg_loss, "secondary": kl})
+    return _chronos_regularized_loss(model, base, lookahead, model.config, router_ref=router_ref,
+                                     token_mask=keep, input_ids=ids, metrics={"primary": pg_loss, "secondary": kl})
 
 
 def _capture_router_ref(model, batch, stage: str) -> mx.array | None:
@@ -1058,7 +1162,7 @@ def _build_grpo_batch(model, prompt, tokenizer, reward_fn, args) -> dict:
     temperature = float(getattr(args, "temperature", 1.0) if args is not None else 1.0)
     enc = tokenizer(rendered, return_tensors="pt", truncation=True, max_length=max_seq_len)
     prompt_ids = _ids_to_mx(enc.input_ids)
-    _check_ids_in_vocab(prompt_ids, int(model.config.vocab_size), "grpo prompt (tokenized with the tokenizer bundled in chronos.deps)")
+    _check_ids_in_vocab(prompt_ids, int(model.config.vocab_size), "grpo prompt")
     prompt_len = int(prompt_ids.shape[1])
     trajectories = []
     rewards = []
@@ -1168,10 +1272,14 @@ def _scalar_is_finite(value: mx.array) -> bool:
     return bool(check.item())
 
 
-def _add_grads(a, b):
+def _add_grads(a, b, weight=1):
+    """Accumulate token-weighted gradients in FP32, including the first micro-batch."""
+    def weighted(g):
+        fp = g.astype(mx.float32)
+        return fp if isinstance(weight, (float, int)) and weight == 1 else fp * weight
     if a is None:
-        return tree_map(lambda g: g.astype(mx.float32), b)
-    return tree_map(lambda x, y: x + y.astype(mx.float32), a, b)
+        return tree_map(weighted, b)
+    return tree_map(lambda x, y: x + weighted(y), a, b)
 
 
 def _scale_grads(grads, scale: float):
@@ -1219,10 +1327,18 @@ def _load_mlx_from_checkpoint(config, checkpoint_path: str | None, dtype_name: s
     """
     from chronos.precision import resolve_mlx
     policy = resolve_mlx(dtype_name or "auto")
-    pt = ChronosForCausalLM(config)
     if checkpoint_path and os.path.exists(checkpoint_path):
-        state = load_checkpoint_state_dict(checkpoint_path, map_location="cpu")
-        load_state_dict_controlled(pt, state)
+        state = load_checkpoint_state_dict(checkpoint_path, map_location="cpu", mmap=True)
+        with torch.device("meta"):
+            pt = ChronosForCausalLM(config)
+        if pt.state_dict().keys() == state.keys():
+            pt.load_state_dict(state, strict=True, assign=True)
+        else:
+            # Legacy checkpoints may require initialized optional modules.
+            pt = ChronosForCausalLM(config)
+            load_state_dict_controlled(pt, state)
+    else:
+        pt = ChronosForCausalLM(config)
     model = ChronosMLXModel.from_chronos_pytorch(pt, config, dtype=policy.compute)
     mx.eval(model.parameters())
     model.config = config
@@ -1230,13 +1346,15 @@ def _load_mlx_from_checkpoint(config, checkpoint_path: str | None, dtype_name: s
     return model
 
 
-def _save_mlx_checkpoint(model, config, out_path: str, stage: str) -> None:
+def _save_mlx_checkpoint(model, config, out_path: str, stage: str, *, tokenizer_path=None) -> None:
     """Save in the model's compute dtype (BF16 stays BF16, bit-exact)."""
-    pt = ChronosForCausalLM(config)
+    # Validate the complete schema without allocating a second random model.
+    # assign=True preserves the exported tensors' exact per-parameter dtypes.
+    with torch.device("meta"):
+        pt = ChronosForCausalLM(config)
     state = mlx_state_to_torch(model, config)
-    dtype = next(iter(state.values())).dtype
-    pt.to(dtype).load_state_dict(state, strict=True)
-    save_state_dict_with_config(pt, out_path, config, stage=stage, half=False)
+    pt.load_state_dict(state, strict=True, assign=True)
+    save_state_dict_with_config(pt, out_path, config, tokenizer_path=tokenizer_path, stage=stage, half=False)
 
 
 def run_mlx_stage(
@@ -1254,6 +1372,7 @@ def run_mlx_stage(
     stop_event=None,
 ) -> MLXStageResult:
     dtype_name = _normalize_mlx_dtype_name(getattr(args, "dtype", "auto") if args is not None else "auto")
+    tokenizer_path = resolve_checkpoint_tokenizer(checkpoint_path, getattr(args, "tokenizer_path", None))
     model = _load_mlx_from_checkpoint(config, checkpoint_path, dtype_name=dtype_name)
     reference = None
     if stage in {"dpo", "grpo"} and checkpoint_path:
@@ -1273,7 +1392,7 @@ def run_mlx_stage(
 
     base_lr = float(getattr(args, "learning_rate", 5e-5) if args is not None else 5e-5)
     default_eps = 1e-8
-    optimizer = MixedPrecisionAdamW(
+    optimizer = build_optimizer(config, run_dir=save_dir,
         learning_rate=base_lr,
         weight_decay=float(getattr(args, "weight_decay", 0.01) if args is not None else 0.01),
         eps=float(getattr(args, "adam_eps", default_eps) if args is not None else default_eps),
@@ -1313,10 +1432,9 @@ def run_mlx_stage(
 
     if stage == "grpo":
         from transformers import AutoTokenizer
-        import chronos.deps
         from chronos.trainer.reward import build_reward_fn
 
-        tokenizer = AutoTokenizer.from_pretrained(chronos.deps.get_tokenizer_path())
+        tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
         reward_fn = build_reward_fn(getattr(args, "reward", "toy") if args is not None else "toy")
         data_iter = prompts or []
     else:
@@ -1338,6 +1456,7 @@ def run_mlx_stage(
     lr_scale = 1.0
     pending_grads = None
     pending_count = 0
+    pending_weight = 0
     rollback_model_state = _tree_copy(model.parameters())
     rollback_optimizer_state = _tree_copy(optimizer.state)
     rollback_loss = 0.0
@@ -1348,9 +1467,10 @@ def run_mlx_stage(
             progress_callback(event)
 
     def _discard_pending() -> None:
-        nonlocal pending_grads, pending_count
+        nonlocal pending_grads, pending_count, pending_weight
         pending_grads = None
         pending_count = 0
+        pending_weight = 0
 
     def _restore_rollback_state() -> None:
         nonlocal last_loss
@@ -1362,7 +1482,7 @@ def run_mlx_stage(
 
     def _save_checkpoint(reason: str) -> None:
         nonlocal checkpoint_saved
-        _save_mlx_checkpoint(model, config, out_path, stage=checkpoint_stage)
+        _save_mlx_checkpoint(model, config, out_path, stage=checkpoint_stage, tokenizer_path=tokenizer_path)
         checkpoint_saved = True
         _emit({
             "event": "save",
@@ -1376,13 +1496,18 @@ def run_mlx_stage(
             "reason": reason,
         })
 
+    def text_loss(m, ids, labels):
+        if router_ref is None:
+            return _ce_stage_loss(m, ids, labels)
+        return _ce_stage_loss(m, ids, labels, router_ref=router_ref)
+
     def loss_fn(m, batch):
         if stage in {"pretrain", "sft"}:
             ids, labels, media, media_mask = batch_modalities(batch)
             if media:
                 return _ce_stage_loss(m, _ids_to_mx(ids), _ids_to_mx(labels),
-                                      modality_inputs=media, modality_mask=media_mask)
-            return _ce_stage_loss(m, _ids_to_mx(ids), _ids_to_mx(labels))
+                                      modality_inputs=media, modality_mask=media_mask, router_ref=router_ref)
+            return text_loss(m, _ids_to_mx(ids), _ids_to_mx(labels))
         if stage == "dpo":
             return _dpo_stage_loss(m, reference, batch, beta=beta, router_ref=router_ref)
         if stage == "orpo":
@@ -1391,13 +1516,11 @@ def run_mlx_stage(
             ids, labels, media, media_mask = batch_modalities(batch)
             ids = _ids_to_mx(ids)
             labels = _ids_to_mx(labels)
-            teacher_vocab = int(getattr(getattr(teacher, "config", config), "vocab_size", config.vocab_size))
             return _distill_stage_loss(
                 m,
                 teacher,
                 ids,
                 labels,
-                teacher_input_ids=_fit_teacher_input(ids, teacher_vocab),
                 alpha=alpha,
                 temperature=temperature,
                 router_ref=router_ref,
@@ -1414,7 +1537,7 @@ def run_mlx_stage(
         # Text batches take the compiled micro step (``CHRONOS_MLX_COMPILE``,
         # default auto); media batches and other stages stay eager.
         from chronos.mlx.training.compiled import make_grad_fn
-        text_grad = make_grad_fn(model, lambda m, ids, labels: _ce_stage_loss(m, ids, labels),
+        text_grad = make_grad_fn(model, text_loss,
                                  mode=getattr(args, "mlx_compile", None) if args is not None else None,
                                  log=print)
 
@@ -1458,7 +1581,9 @@ def run_mlx_stage(
         nonlocal consecutive_rollbacks, grad_norm
         if pending_grads is None:
             return True
-        update_grads = _scale_grads(pending_grads, 1.0 / max(1, pending_count))
+        if pending_weight <= 0:
+            raise ValueError("optimizer step contains no supervised tokens")
+        update_grads = _scale_grads(pending_grads, 1.0 / pending_weight)
         # Accumulation and this norm are FP32 even when forward weights are BF16.
         update_grads, norm = optim.clip_grad_norm(update_grads, grad_clip if grad_clip > 0 else float("inf"))
         grads_ok = _tree_finite_check((norm, update_grads))
@@ -1478,7 +1603,7 @@ def run_mlx_stage(
             rollback_model_state, rollback_optimizer_state, rollback_loss = previous_snapshot
             rollback("non_finite_accumulated_grad", epoch)
             return False
-        if not bool(state_ok.item()):
+        if not bool(state_ok.item()) or not getattr(optimizer, "paged_finite", True):
             rollback("non_finite_parameters_or_optimizer", epoch)
             return False
         consecutive_rollbacks = 0
@@ -1507,7 +1632,8 @@ def run_mlx_stage(
                    "tokens": valid_tokens, "elapsed_s": time.monotonic()-t0})
             if value < best_validation:
                 best_validation = value
-                _save_mlx_checkpoint(model, config, out_path.replace(".pth", ".best.pth"), checkpoint_stage)
+                _save_mlx_checkpoint(model, config, out_path.replace(".pth", ".best.pth"), checkpoint_stage,
+                                     tokenizer_path=tokenizer_path)
 
     stop_outer = False
     for epoch_idx in range(epochs):
@@ -1515,8 +1641,16 @@ def run_mlx_stage(
             if _should_stop():
                 break
             _check_batch_ids(batch, int(model.config.vocab_size), stage)
-            if router_ref is None and stage in {"sft", "dpo", "orpo", "distill"}:
-                router_ref = _capture_router_ref(model, batch, stage)
+            if stage == "distill":
+                # Modulo remapping silently feeds the teacher unrelated tokens.
+                _check_ids_in_vocab(batch_modalities(batch)[0], teacher.config.vocab_size, "distillation teacher")
+            if (router_ref is None and config.lambda_router_anchor > 0
+                    and stage in {"sft", "dpo", "orpo", "distill"}):
+                model.eval()
+                try:
+                    router_ref = _capture_router_ref(model, batch, stage)
+                finally:
+                    model.train()
             train_batch = batch
             if stage == "grpo":
                 if _should_stop():
@@ -1528,15 +1662,22 @@ def run_mlx_stage(
                     reward_fn,
                     args,
                 )
-            model.recurrent_controller.set_training_progress(steps + 1, total_steps)
-            loss, grads = grad_fn(model, train_batch)
+            controller = model.recurrent_controller
+            update = int(optimizer.step.item()) + 1
+            controller.set_training_progress(update, total_updates)
+            depth_seed = int(getattr(args, "seed", 0) or 0) * 1_000_003 + update + rollback_count * 7_919
+            with controller.training_step(config, depth_seed):
+                loss, grads = grad_fn(model, train_batch)
             supervised = stage in {"pretrain", "sft", "distill"}
             # Loss, gradients, their finite guard, the FP32 accumulation and the
             # supervised-token count are materialised by one device sync.
             finite_check = _tree_finite_check((loss, grads))
-            candidate = _add_grads(pending_grads, grads)
             n_supervised = (mx.sum(_ids_to_mx(batch_modalities(train_batch)[1])[:, 1:] != -100)
                             if supervised else None)
+            # Preference losses are means over pairs. Each GRPO micro-batch
+            # already represents one prompt and all its trajectories.
+            pairs = len(train_batch["x_chosen"]) if stage in {"dpo", "orpo"} else 1
+            candidate = _add_grads(pending_grads, grads, n_supervised if supervised else pairs)
             mx.eval(loss, finite_check, candidate, *([n_supervised] if supervised else []))
             steps += 1
             finite = bool(finite_check.item())
@@ -1563,7 +1704,8 @@ def run_mlx_stage(
                 token_count += int(n_supervised.item())
             pending_grads = candidate          # adopted only after the guard passed
             pending_count += 1
-            should_update = pending_count >= accum or (max_steps is not None and steps >= int(max_steps))
+            pending_weight += int(n_supervised.item()) if supervised else pairs
+            should_update = pending_count >= accum or (total_steps > 0 and steps >= total_steps)
             if should_update:
                 apply_pending(epoch_idx + 1)
                 if consecutive_rollbacks >= rollback_limit:

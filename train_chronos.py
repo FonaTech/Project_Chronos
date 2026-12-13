@@ -155,7 +155,7 @@ def main():
     os.makedirs(args.save_dir, exist_ok=True)
     ckp = os.path.join(args.save_dir, f"chronos_{config.hidden_size}_moe.pth")
     save_state_dict_with_config(
-        trainer.model, ckp, config, stage="chronos",
+        trainer.model, ckp, config, tokenizer_path=args.tokenizer_path, stage="chronos",
         extra={"dataset_modality_summary": modality_summary},
     )
     Logger(f"Saved → {ckp}")

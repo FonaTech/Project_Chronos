@@ -86,6 +86,36 @@ def recorded(fn: Callable[[], object]):
 draw = recorded       # random arrays: the common case
 
 
+@mx.custom_function
+def _three_branches(x):
+    """Give the gate, shared and routed experts their own adjoints."""
+    return x, x, x
+
+
+@_three_branches.vjp
+def _three_grad(primals, cotangent, outputs):
+    # Changing the checkpoint boundary can change the traversal order.
+    # At BF16 rounding ties even a small FP32 difference can reach Adam.
+    # Fix the addition order and convert back only once.
+    gate, shared, routed = (g.astype(mx.float32) for g in cotangent)
+    return ((gate + shared) + routed).astype(primals[0].dtype)
+
+
+def split_for_backward(x, training: bool, count: int = 2):
+    """Feed identical values to branches, but sum their adjoints in FP32.
+
+    Each cast back must be a separate node. Reusing a single cast makes
+    autodiff add in the compute dtype before it reaches the FP32 node.
+    Forward matrices, caches and residual sums keep their original dtype.
+    """
+    if not training or x.dtype not in (mx.bfloat16, mx.float16):
+        return (x,) * count
+    if count == 3:
+        return _three_branches(x)
+    accumulator = x.astype(mx.float32)
+    return tuple(accumulator.astype(x.dtype) for _ in range(count))
+
+
 def dropout(module, x: mx.array) -> mx.array:
     """``nn.Dropout`` semantics with a tape-recorded mask."""
     keep = float(getattr(module, "_p_1", 1.0))
@@ -188,7 +218,10 @@ def _pack(arrays: list) -> tuple[tuple, list]:
         members = groups.setdefault(a.dtype, [])
         layout.append((a.dtype, len(members), tuple(a.shape), a.size))
         members.append(a)
-    order = list(groups)
+    # A stop-gradient integer output has no VJP. If it comes between the
+    # BF16 hidden state and FP32 routing scores, MLX 0.32.4 pairs the scores
+    # with the indices' cotangent. Keep all differentiable packs first.
+    order = sorted(groups, key=lambda dtype: not mx.issubdtype(dtype, mx.inexact))
     packed = tuple(groups[d][0] if len(groups[d]) == 1 else
                    mx.concatenate([a.reshape(-1) for a in groups[d]]) for d in order)
     starts: dict = {}

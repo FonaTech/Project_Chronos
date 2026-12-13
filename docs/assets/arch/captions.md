@@ -1,23 +1,91 @@
-## 前向堆栈
+# Architecture plates · 架构图注
 
-Configurable Chronos forward stack and block interiors. **a**, Input token lookup produces hidden states. **b**, P prelude blocks precede G recurrent physical blocks, followed by C coda blocks. The recurrent portion supports block-wise or layer-wise repetition to depth R. The four inset circuits are supported configuration alternatives: multi-head latent attention (MLA) or sliding-window attention (SWA), each paired with a dense feed-forward network (FFN) or mixture of experts (MoE). Physical layer parity selects attention type when hybrid attention is enabled. The model-wide use_moe flag selects the MLP family. Every full block path has two pre-normalization residual sublayers. In first_only mode, later iterations bypass attention. Recurrent conditioning and the contracted update are shown separately. For R > 1, lookahead observes the post-prelude state; at depth one it observes physical block zero. **c**, Final root mean square normalization (RMSNorm) feeds the separate linear language-model (LM) head, labelled output embedding. Weight tying is optional. KV, key–value; Q, query; GQA, grouped-query attention; SwiGLU, swish gated linear unit; B, batch size; T, sequence length; V, vocabulary size; d, hidden width; E, routed expert count; k, selected expert count; S, shared expert count; W, local window. No model scale or performance result is asserted.
+## 1. Token path · 前向计算
 
-可配置的 Chronos 前向堆栈及块内部结构。**a**，输入 token 查表生成隐藏状态。**b**，P 个 prelude 块先于 G 个循环物理块执行，其后接 C 个 coda 块。循环部分支持逐块或逐层重复，深度为 R。四张内嵌电路图表示可配置的替代组合：多头潜在注意力（MLA）或滑动窗口注意力（SWA），分别配合稠密前馈网络（FFN）或混合专家（MoE）。启用混合注意力时，物理层奇偶决定注意力类型；整模型的 use_moe 标志决定 MLP 家族。每个完整块路径含两个预归一化残差子层。first_only 模式的后续迭代跳过注意力。图中分别给出循环条件化和收缩更新。R > 1 时 lookahead 观察 post-prelude 状态；深度为一时观察物理块零。**c**，最终均方根归一化（RMSNorm）接入独立的线性语言模型（LM）头，图中将该词表矩阵称为 output embedding。权重绑定可选。KV，键值；Q，查询；GQA，分组查询注意力；SwiGLU，swish 门控线性单元；B，批大小；T，序列长度；V，词表大小；d，隐藏宽度；E，路由专家数；k，所选专家数；S，共享专家数；W，局部窗口。图中不固定模型规模，也不包含性能结果。
+[![Token path · 前向计算](chronos_forward_stack.png)](chronos_forward_stack.svg)
 
-## 块内部结构
+Forward paths and recurrent state. **a** Input lookup and the vocabulary head can share weights. **b** A and B identify reused blocks in layer and block order. **c** The original state enters the outer interpolation separately from the conditioned block input. IDs denote token identifiers.
 
-Supported attention and MLP configurations in Chronos blocks. The full pre-normalization residual path combines attention with either a dense feed-forward network (FFN) or a mixture of experts (MoE). Multi-head latent attention (MLA) uses global causal context and latent key–value (KV) storage. Sliding-window attention (SWA) limits local context to W. With the default SiLU activation, dense FFNs use SwiGLU with configurable width d_ff. Under the same activation, routed and shared experts use SwiGLU, with configurable expert width d_e. The router selects k of E experts; their weighted outputs are added to the mean output of S shared experts when configured; omit that branch at S=0. Solid lines carry hidden states; orange dashes carry gates. The cards are alternatives, not a fixed execution order. In first_only recurrence, later iterations bypass the attention sublayer. RMSNorm, root mean square normalization; SwiGLU, swish gated linear unit; MLP, multilayer perceptron.
+前向路径与循环状态。**a** 输入查表和词表输出头可以共享权重。**b** A 与 B 分别标记逐层循环和整块循环中复用的物理块。**c** 外层插值分别接收原始状态和加过条件的物理块输出。IDs 表示词元编号。
 
-Chronos 块支持的注意力与 MLP 配置。完整的预归一化残差路径将注意力与稠密前馈网络（FFN）或混合专家（MoE）组合。多头潜在注意力（MLA）使用全局因果上下文和潜在键值（KV）存储。滑动窗口注意力（SWA）将局部上下文限制为 W。默认 SiLU 激活下，稠密 FFN 采用 SwiGLU，宽度 d_ff 可配置。相同激活设置下，路由与共享专家也采用 SwiGLU，专家宽度 d_e 可配置。Router 从 E 个专家中选择 k 个，将其加权输出与 S 个共享专家的输出均值相加；S=0 时省略共享分支。实线传递隐藏状态，橙色虚线传递门控。四张卡片是替代配置，不是固定执行顺序。在 first_only 循环模式下，后续迭代跳过注意力子层。RMSNorm，均方根归一化；SwiGLU，swish 门控线性单元；MLP，多层感知机。
+[SVG](chronos_forward_stack.svg) · [Outlined SVG](chronos_forward_stack_outlined.svg) · [PDF](chronos_forward_stack.pdf)
 
-## SSD 内核
+## 2. Block interior · 物理块内部
 
-Cluster-aware selective paging in the Chronos lazy-expert runtime. **a**, A training-aligned fixed partition or optional offline coactivation-graph clustering supplies packed expert files and a manifest. Louvain community detection has a greedy fallback. These layout routes are alternatives. **b**, Lookahead predictions drive a bounded queue and expert-to-cluster lookup. In the Torch reader, capacity-limited reads materialize requested pages and budgeted neighbours into the host cache. MLX can load/evaluate a whole cluster transiently before bounded admission. For the Torch/CUDA path, host-to-device (H2D) promotion supplies compute-resident experts. Solid black arrows represent weight movement; blue dashes represent control. **c**, A cold on_demand miss queues the exact page and uses shared fallback for the current token. sync_on_demand waits for the exact expert. Least recently used (LRU) residency can be supplemented by protection windows; next-use planning is an optional MLX policy. MLX evaluates storage-loaded arrays in unified memory rather than using CUDA H2D copies. SSD, solid-state drive; RAM, random-access memory. This code-generated mechanism diagram contains no measured latency, speedup or quality result.
+[![Block interior · 物理块内部](chronos_block_interior.png)](chronos_block_interior.svg)
 
-Chronos 懒加载专家运行时的聚落感知选择性分页。**a**，与训练一致的固定分区，或可选的离线共激活图聚类，生成专家打包文件及 manifest。Louvain 社区检测不可用时使用 greedy 回退。这两条布局路径互为替代。**b**，Lookahead 预测驱动有界队列和专家到聚落的查表。Torch 读取器在受容量限制的读取中，将请求页及预算允许的邻近页 materialize 到主机缓存。MLX 可先暂态加载并求值整个聚落，再按预算限制缓存接纳。对于 Torch/CUDA 路径，主机到设备（H2D）提升提供计算内存中的专家。黑色实线表示权重移动，蓝色虚线表示控制。**c**，冷 on_demand 缺页会排队读取准确页面，并在当前 token 使用 shared fallback。sync_on_demand 等待准确专家。最近最少使用（LRU）驻留策略可配合保护窗口；next-use 规划为 MLX 的可选策略。MLX 在统一内存中求值从存储加载的数组，不使用 CUDA H2D 复制。SSD，固态硬盘；RAM，随机存取存储器。该机制图由代码生成，不包含实测延迟、加速比或质量结果。
+Two residual paths inside one block. **a** Root mean square normalization (RMSNorm) precedes each branch. **b** Multi-head latent attention (MLA) stores a compressed history. Sliding-window attention (SWA) keeps the latest keys (K) and values (V). **c** A dense gated network or a mixture of experts (MoE) supplies the feed-forward output. The router weights only the selected branch.
 
-## 专家聚落
+物理块内的两条残差路径。**a** 每个分支先执行均方根归一化（RMSNorm）。**b** 多头潜在注意力（MLA）保留压缩历史，滑动窗口注意力（SWA）保留最近的键（K）和值（V）。**c** 前馈输出可由稠密门控网络或混合专家网络（MoE）提供。路由权重只作用于被选中的分支。
 
-Expert communities and routing-locality training in Chronos. **a**, Hidden states independently feed the router, selected routed experts and always-active shared experts. Router gates weight selected outputs before combination with the shared mean. Dashed enclosures denote an expert-page partition. The drawn groups, selected subset, positions and colours are illustrative, not measured high-dimensional embeddings. **b**, The optional cluster-locality loss is 1 − I(w;c)/log N_c, where w denotes a stream window, c a cluster, and N_c the cluster count. It promotes within-stream concentration and across-stream diversity over a fixed expert-ID partition. Segment mode instead aggregates document segments. Offline coactivation-graph clustering is a separate layout route. The drawing does not imply spontaneous physical migration of experts or measured storage improvement.
+[SVG](chronos_block_interior.svg) · [Outlined SVG](chronos_block_interior_outlined.svg) · [PDF](chronos_block_interior.pdf)
 
-Chronos 的专家聚落与路由局部性训练。**a**，隐藏状态分别输入 router、所选路由专家和始终激活的共享专家。Router 门控对所选输出加权后，与共享输出均值合并。虚线边界表示专家页分区。图示分组、所选子集、位置和颜色仅用于说明机制，不是实测高维嵌入。**b**，可选的聚落局部性损失为 1 − I(w;c)/log N_c，其中 w 表示流窗口，c 表示聚落，N_c 表示聚落数。该目标在固定专家 ID 分区上促进流内集中和流间多样性。Segment 模式改为汇聚文档片段。离线共激活图聚类是独立的布局路径。图中不表示专家自发物理迁移，也不声称已经测得存储收益。
+## 3. Expert locality · 专家局部性
+
+[![Expert locality · 专家局部性](chronos_expert_communities.png)](chronos_expert_communities.svg)
+
+Locality objectives and storage layout. **a** A document can concentrate dispatches within its cluster budget while other documents favor other groups. **b** The separate per-token objective ranks expert identifiers (IDs) using current dispatches and optional history. **c** Coactivation traces can define a different offline packing. Node positions and counts are schematic.
+
+局部性目标与存储布局。**a** 每个文档可以将派发集中在预算允许的聚落内，不同文档可偏好不同聚落。**b** 独立的词元级目标利用当前派发和可选历史为专家编号（ID）排序。**c** 离线打包可从共激活轨迹构建另一种分区。图中节点位置和数量均为示意。
+
+[SVG](chronos_expert_communities.svg) · [Outlined SVG](chronos_expert_communities_outlined.svg) · [PDF](chronos_expert_communities.pdf)
+
+## 4. Weight transfers · 权重传输
+
+[![Weight transfers · 权重传输](chronos_ssd_kernel.png)](chronos_ssd_kernel.svg)
+
+Expert weight and optimizer transfers. **a** Apple MLX evaluates selected arrays in unified memory. **b** PyTorch can coordinate host-to-device (H2D) transfers with CUDA events. **c** The paged MLX optimizer reads and writes expert master weights and moments in 32-bit floating point (FP32). SSD denotes a solid-state drive. ID denotes an identifier.
+
+专家权重与优化器状态的传输。**a** Apple MLX 在统一内存中求值所选数组。**b** PyTorch 可用 CUDA 事件协调主机到设备（H2D）的传输。**c** MLX 分页优化器以 32 位浮点（FP32）读写专家主权重和动量。SSD 表示固态硬盘，ID 表示编号。
+
+[SVG](chronos_ssd_kernel.svg) · [Outlined SVG](chronos_ssd_kernel_outlined.svg) · [PDF](chronos_ssd_kernel.pdf)
+
+## 5. Recurrent prefix · 循环前缀
+
+[![Recurrent prefix · 循环前缀](../architecture_stack.png)](../architecture_stack.svg)
+
+A two-group recurrent prefix. **a** Later passes revisit a local and a global layer before adaptive computation time (ACT) mixing. **b** Sliding-window attention (SWA) retains a bounded tail. Multi-head latent attention (MLA) stores a compressed history. A new query (Q) reads keys (K) and values (V). **c** The mixture of experts (MoE) requests weights from a solid-state drive (SSD) into dynamic random-access memory (DRAM).
+
+两组循环前缀。**a** 后续轮次在自适应计算时间机制（ACT）混合前重访一层局部注意力与一层全局注意力。**b** 滑动窗口注意力（SWA）保留有限的尾部，多头潜在注意力（MLA）保留压缩历史。新查询（Q）读取键（K）和值（V）。**c** 混合专家网络（MoE）从固态硬盘（SSD）向动态随机存取内存（DRAM）请求权重。
+
+[SVG](../architecture_stack.svg) · [Outlined SVG](../architecture_stack_outlined.svg) · [PDF](../architecture_stack.pdf)
+
+## 6. Page lifecycle · 专家页与缺页
+
+[![Page lifecycle · 专家页与缺页](../lazy_tiers.png)](../lazy_tiers.svg)
+
+Page layout and cold misses. **a** One expert identifier (ID) can index slices across physical layers. **b** Apple MLX lets a demand request join a pending prefetch. **c** The synchronous PyTorch policy waits for weights. Its asynchronous policy can queue the request and use shared fallback for the current token.
+
+页面布局与冷缺页。**a** 一个专家编号（ID）可以索引各物理层的切片。**b** Apple MLX 允许按需请求等待已开始的同页预取。**c** PyTorch 的同步策略等待权重就绪。异步策略可以将请求排队并在当前词元使用共享专家兜底。
+
+[SVG](../lazy_tiers.svg) · [Outlined SVG](../lazy_tiers_outlined.svg) · [PDF](../lazy_tiers.pdf)
+
+## 7. Forecast timing · 预测时序
+
+[![Forecast timing · 预测时序](../router_lookahead.png)](../router_lookahead.svg)
+
+Dispatch and the causal forecast. **a** A gate supplies weights to a mixture of experts (MoE). The shared mean receives the hidden state independently. **b** Before the next forward pass, Apple MLX can use the sampled identifier (ID), a prior forecast and access history to request pages.
+
+专家派发与因果预测。**a** 门控为混合专家网络（MoE）的所选专家提供权重。共享均值分支单独接收隐藏状态。**b** 下一次前向计算之前，Apple MLX 可以使用已采样的词元编号（ID）、先前的预测和访问历史请求页面。
+
+[SVG](../router_lookahead.svg) · [Outlined SVG](../router_lookahead_outlined.svg) · [PDF](../router_lookahead.pdf)
+
+## 8. Latent attention · 潜在注意力
+
+[![Latent attention · 潜在注意力](chronos_latent_attention.png)](chronos_latent_attention.svg)
+
+Multi-head latent attention (MLA) in its expanded form. **a** The query (Q) comes directly from the input. Keys (K) and values (V) share one compressed latent. Root mean square normalization (RMSNorm) precedes rotary position embedding (RoPE) on the rotary query path. **b** Only the writer appends to history. Caching rotated keys is optional. **c** Readers use fresh queries against the writer’s view. The view lasts for one forward pass.
+
+多头潜在注意力（MLA）的展开路径。**a** 输入直接投影得到查询（Q）。键（K）和值（V）共用一份压缩潜变量。查询的旋转分支先做均方根归一化（RMSNorm），再施加旋转位置编码（RoPE）。**b** 只有写入轮次会追加历史。旋转键可以选择性缓存。**c** 各读取轮次用新查询访问写入轮次提供的视图。该视图只在本次前向内有效。
+
+[SVG](chronos_latent_attention.svg) · [Outlined SVG](chronos_latent_attention_outlined.svg) · [PDF](chronos_latent_attention.pdf)
+
+## 9. Shared gradients · 共享梯度
+
+[![Shared gradients · 共享梯度](chronos_shared_gradients.png)](chronos_shared_gradients.svg)
+
+Recurrent training and adaptive state mixing. **a** Each call casts shared keys and values (KV) to compute precision for its query (Q). Gradients meet in 32-bit floating point (FP32). **b** Repeated token identifiers (IDs) contribute to one embedding row. **c** In this example the second state gets weight *w*. The threshold-crossing state gets the remainder. The final call executes with zero mixture weight.
+
+循环训练与自适应状态混合。**a** 各轮用新查询（Q）读取共享的键和值（KV），并将后者转换为计算精度。反向梯度以 32 位浮点数（FP32）累加。**b** 多个相同的词元编号（ID）向同一嵌入行贡献梯度。**c** 本例中第二个状态获得权重 *w*，越过阈值的状态获得剩余权重。最后一次调用仍执行，混合权重为零。
+
+[SVG](chronos_shared_gradients.svg) · [Outlined SVG](chronos_shared_gradients_outlined.svg) · [PDF](chronos_shared_gradients.pdf)

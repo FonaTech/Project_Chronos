@@ -15,7 +15,8 @@ Layout under a shard folder (written by any task's own builder):
   replaces the ``.plen`` rule for that stem; ``.plen`` stays the first
   supervised offset so older readers keep working.
 
-An optional ``shards_manifest.json`` may record ``"dtype": "uint16"|"uint32"``.
+An optional ``shards_manifest.json`` or ``pretrain_manifest.json`` may record
+``"dtype": "uint16"|"uint32"``.
 """
 from __future__ import annotations
 
@@ -45,36 +46,72 @@ def supervised_window_start(length, first_target, width):
 
 
 def manifest_dtype(shards_dir: str, default=np.uint16):
-    """Token dtype recorded in ``<shards_dir>/shards_manifest.json`` (``default`` if absent)."""
-    path = os.path.join(shards_dir, "shards_manifest.json")
-    try:
-        with open(path, encoding="utf-8") as fh:
-            name = json.load(fh).get("dtype")
-    except (OSError, ValueError):
-        return default
-    return {"uint16": np.uint16, "uint32": np.uint32}.get(name, default)
+    """Read the generic or packaged pretraining manifest without guessing across conflicts."""
+    found = None
+    for filename in ("shards_manifest.json", "pretrain_manifest.json"):
+        path = os.path.join(shards_dir, filename)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                name = json.load(fh).get("dtype")
+        except FileNotFoundError:
+            continue
+        if name is None:
+            continue
+        if name not in ("uint16", "uint32"):
+            raise ValueError(f"unsupported token dtype in {path}: {name!r}")
+        if found and name != found:
+            raise ValueError(f"conflicting token dtypes in {shards_dir}: {found} and {name}")
+        found = name
+    return {"uint16": np.uint16, "uint32": np.uint32}.get(found, default)
 
 
 class PackedTokenStream:
-    """Random fixed-length windows over memory-mapped pretrain shards."""
+    """Uniform random causal windows over memory-mapped pretrain shards.
+
+    A shard of N tokens offers N-S starts for an input of length S and
+    its final target. Every start has the same probability, including
+    offset zero of an exact-fit shard and the last start of a larger shard.
+    """
 
     def __init__(self, folder: str, seq_len: int, dtype=np.uint16, seed: int = 0):
         files = sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".bin"))
-        self.arrays = [np.memmap(f, dtype=dtype, mode="r") for f in files]
-        self.arrays = [a for a in self.arrays if a.size > seq_len + 1]
-        sizes = np.array([a.size for a in self.arrays], dtype=np.float64)
-        self.weights = sizes / sizes.sum()
-        self.total_tokens = int(sizes.sum())
-        self.seq_len = seq_len
+        self.arrays = [np.memmap(f, dtype=dtype, mode="r") for f in files if os.path.getsize(f)]
+        self._sizes = np.array([a.size for a in self.arrays], dtype=np.int64)
+        self.total_tokens = int(self._sizes.sum())
+        self.seq_len = int(seq_len)
+        self._weights = {}
+        self._ends = {}
         self.rng = np.random.default_rng(seed)
 
-    def batch(self, batch_size: int) -> np.ndarray:
-        which = self.rng.choice(len(self.arrays), size=batch_size, p=self.weights)
-        out = np.empty((batch_size, self.seq_len + 1), dtype=np.int32)
+    def _distribution(self, length: int):
+        if length < 1:
+            raise ValueError("seq_len must be positive")
+        if length not in self._weights:
+            starts = np.maximum(self._sizes - length, 0)
+            total = int(starts.sum())
+            if not total:
+                raise ValueError(f"no shard contains a window of {length + 1} tokens")
+            self._weights[length] = starts / total
+            self._ends[length] = np.cumsum(starts, dtype=np.int64)
+        return self._weights[length]
+
+    @property
+    def weights(self):
+        return self._distribution(self.seq_len)
+
+    def batch(self, batch_size: int, *, seq_len: int | None = None) -> np.ndarray:
+        length = self.seq_len if seq_len is None else int(seq_len)
+        # One global start per window. Drawing shard IDs and offsets in
+        # separate passes would change the stream at each microbatch split.
+        self._distribution(length)
+        ends = self._ends[length]
+        starts = self.rng.integers(int(ends[-1]), size=batch_size, dtype=np.int64)
+        which = np.searchsorted(ends, starts, side="right")
+        out = np.empty((batch_size, length + 1), dtype=np.int32)
         for row, i in enumerate(which):
             arr = self.arrays[i]
-            start = int(self.rng.integers(0, arr.size - self.seq_len - 1))
-            out[row] = arr[start:start + self.seq_len + 1]
+            start = int(starts[row] - (ends[i - 1] if i else 0))
+            out[row] = arr[start:start + length + 1]
         return out
 
 
@@ -90,6 +127,9 @@ class SFTRecords:
             tok = np.memmap(base + ".bin", dtype=dtype, mode="r")
             off = np.fromfile(base + ".idx", dtype=np.int64)
             plen = np.fromfile(base + ".plen", dtype=np.int32)
+            if (len(off) != len(plen) + 1 or off[0] != 0 or off[-1] != len(tok)
+                    or np.any(np.diff(off) < 1) or np.any(plen < 0) or np.any(plen > np.diff(off))):
+                raise ValueError(f"invalid SFT token offsets or prompt lengths in {base}")
             lmask = None
             if os.path.exists(base + ".lmask"):
                 lmask = np.memmap(base + ".lmask", dtype=np.uint8, mode="r")

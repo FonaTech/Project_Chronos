@@ -6,7 +6,7 @@ That architectural separation does not make prediction errors harmless. A wrong 
 
 ![Current dispatch and future expert prediction](assets/router_lookahead.png)
 
-*Current computation and future prediction use separate paths. MoE, mixture of experts; FP32, 32-bit floating point. Dashed future-request edges carry control, not a contribution added to the current token's activation output.*
+*Dispatch and the causal forecast. **a** A gate supplies weights to a mixture of experts (MoE). The shared mean receives the hidden state independently. **b** Before the next forward pass, Apple MLX can use the sampled identifier (ID), a prior forecast and access history to request pages.*
 
 ## 1. Three axes that must not be conflated
 
@@ -40,7 +40,7 @@ when that flag is true. Softmax is over the final expert axis. Group $g$ is alig
 | $r$ | Repeated call of a recurrent layer | Future token position |
 | $e$ | Expert ID within a physical MoE layer | A global expert network shared by all layers |
 
-Future supervision and prefetch use slots $1$ through $K$. Slot zero is emitted by the projection for the interface contract; the future supervision loops do not make it a separately validated current-routing classifier.
+Future supervision uses slots $1$ through $K$. With `lambda_lookahead_current > 0`, a separate target trains slot zero on the first real dispatch at each physical layer. The input is a detached, root-mean-square normalized embedding of the sampled token. The projection shares its existing weights with the future slots.
 
 ```mermaid
 flowchart TB
@@ -253,6 +253,14 @@ A queue slot can contain a list of expert IDs; queue depth is not automatically 
 
 Inference mode removes autograd bookkeeping, not the need to compute or hold prediction tensors. Prefill output has a $BT(K+1)G_{\mathrm{out}}E$ probability footprint before downstream slicing. The actual memory lifetime depends on backend evaluation and caller behavior.
 
+### 5.1 Single-token forecasting in MLX
+
+With `residency="forecast"`, the planner can request pages after sampling and before the next forward. The current head requires a positive `lambda_lookahead_current`. It uses the embedding of the sampled token and the existing slot-zero projection rows. Training takes the mean negative log probability of the actual first-dispatch identifiers. The embedding is detached. [Current head](../chronos/model/lookahead_router.py) · [Training loss](../chronos/mlx/training/trainer.py)
+
+When both heads are available, the planner combines 0.75 times the current distribution with 0.25 times the preceding forward's next-token forecast. It sums group priorities and incorporates recent accesses. These scores rank candidate pages. The model's gate still chooses the experts. [Inference timing](../chronos/mlx/inference.py) · [Planner](../chronos/residency_planner.py)
+
+The planner consumes a group's forecast once when actual accesses become available. Speculative verification uses its own trace policy. The [paired page test](../reports/recurrent_training_20261213/README.md#3-page-hits-and-disk-reads) separates the current head from the previous prediction.
+
 ## 6. What failures mean
 
 | Prediction/runtime event | Possible consequence | What cannot be concluded automatically |
@@ -263,7 +271,7 @@ Inference mode removes autograd bookkeeping, not the need to compute or hold pre
 | Exact miss policy waits for expert | More latency on a cold miss | Not a zero-cost miss |
 | Approximate fallback handles a miss | Shared output substitutes for the routed contribution | Not guaranteed output equivalence to full residency |
 
-Torch's clustered path selects requested/budgeted pages before materialization. MLX's cluster path loads/evaluates the cluster before bounded admission. Thus “one correct cluster prediction covers every member” is not a backend-independent guarantee. [Torch](../chronos/io/expert_store.py#L560), [MLX](../chronos/mlx/expert_store.py#L290).
+Torch filters requested and budgeted pages before materialization. MLX selects the requested page plus neighbors that fit unused warm slots. A correct cluster prediction alone does not guarantee admission for every member. [Torch](../chronos/io/expert_store.py) · [MLX](../chronos/mlx/expert_store.py)
 
 Likewise, the residency benchmark is not a clean head-on/head-off ablation. Its LRU and planned modes change eviction policy; LRU can still receive predictive prefetches. The observed miss-rate difference cannot be attributed solely to the lookahead network. Selection misses also depend on cache budget, evictions, cluster layout, scheduling and warm/cold state.
 

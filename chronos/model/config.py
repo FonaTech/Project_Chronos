@@ -1,3 +1,5 @@
+import math
+
 from chronos.model.kernel import ChronosBaseConfig
 
 
@@ -13,6 +15,16 @@ class ChronosConfig(ChronosBaseConfig):
     model_type = "chronos"
 
     def __init__(self, **kwargs):
+        # Input residual magnitude is independent of the tied output head.
+        # Older checkpoints have a unit multiplier and identical logits.
+        self.embedding_scale = float(kwargs.pop("embedding_scale", 1.0))
+        if not math.isfinite(self.embedding_scale) or self.embedding_scale <= 0:
+            raise ValueError("embedding_scale must be finite and positive")
+        # Separate optimizer knob. With a tied head the shared matrix has
+        # exactly one update, regardless of how many times it was read.
+        self.embedding_lr_scale = float(kwargs.pop("embedding_lr_scale", 1.0))
+        if not math.isfinite(self.embedding_lr_scale) or self.embedding_lr_scale <= 0:
+            raise ValueError("embedding_lr_scale must be finite and positive")
         # Chronos v2 recurrent-depth kernel.  ``num_hidden_layers`` remains
         # the number of *physical* parameter blocks so old checkpoints stay
         # shape-compatible; recurrent_depth controls how often the recurrent
@@ -26,6 +38,11 @@ class ChronosConfig(ChronosBaseConfig):
         self.coda_layers: int = kwargs.pop("coda_layers", 0)
         self.recurrent_groups = kwargs.pop("recurrent_groups", None)
         self.adaptive_halting: bool = kwargs.pop("adaptive_halting", False)
+        # ACT probability mass is always FP32. Older checkpoints rounded
+        # each operation in both Euler interpolation and ACT state mixing.
+        self.recurrent_accumulation = kwargs.pop("recurrent_accumulation", "float32")
+        if self.recurrent_accumulation not in ("float32", "model"):
+            raise ValueError("recurrent_accumulation must be float32 or model")
         self.halting_threshold: float = kwargs.pop("halting_threshold", 0.99)
         self.halting_epsilon: float = kwargs.pop("halting_epsilon", 0.01)
         # ACT needs a visible incentive to stop once the task loss is already
@@ -50,7 +67,7 @@ class ChronosConfig(ChronosBaseConfig):
         self.recurrent_dt_max: float = kwargs.pop("recurrent_dt_max", 1.0)
         # Map the learned per-group raw parameter to dt in [dt_min, dt_max]:
         # "clamp" (default) = clip(raw, dt_min, dt_max), the historical behaviour, exact for existing checkpoints,
-        #   but the gradient is 0 below dt_min and on both bounds (a collapsed dt cannot recover).
+        #   with gradient 1 on the bounds and 0 outside them (a collapsed dt cannot recover).
         # "sigmoid" = dt_min + (dt_max - dt_min) * sigmoid(raw): gradient positive everywhere, so dt can move back.
         #   The stored scalar is the logit; the init inverts the sigmoid so dt at step 0 equals recurrent_dt_init.
         self.recurrent_dt_param: str = str(kwargs.pop("recurrent_dt_param", "clamp"))
@@ -207,7 +224,7 @@ class ChronosConfig(ChronosBaseConfig):
         # Hybrid attention params
         self.use_hybrid_attention: bool = kwargs.pop("use_hybrid_attention", True)
         self.kv_latent_dim: int = kwargs.pop("kv_latent_dim", 64)   # MLA compression dim
-        self.rope_dim: int = kwargs.pop("rope_dim", 32)              # RoPE portion of head_dim
+        self.rope_dim = kwargs.pop("rope_dim", None)  # resolved with head_dim below
         # How the rotated slice of each head is built.  "per_head": rotate the
         # rope_dim channels with their own frequency ladder (a true rotation,
         # relative-position exact).  "legacy_sliced": slice the first rope_dim
@@ -270,6 +287,11 @@ class ChronosConfig(ChronosBaseConfig):
         self.cluster_manifest_path = kwargs.pop("cluster_manifest_path", None)
         # M2: weight on the lookahead supervision loss
         self.lambda_lookahead: float = kwargs.pop("lambda_lookahead", 0.1)
+        # The current-token head can be evaluated immediately after sampling,
+        # before any expert is fetched. Old checkpoints did not train this head.
+        self.lambda_lookahead_current = float(kwargs.pop("lambda_lookahead_current", 0.0))
+        if not math.isfinite(self.lambda_lookahead_current) or self.lambda_lookahead_current < 0:
+            raise ValueError("lambda_lookahead_current must be finite and non-negative")
         # Auxiliary hit-rate loss for the lookahead head. The soft CE above
         # learns distribution shape; this term directly rewards future top-k
         # expert-set recall, which is what offload prefetch needs.
@@ -306,6 +328,14 @@ class ChronosConfig(ChronosBaseConfig):
         self.cluster_locality_budget: int = int(kwargs.pop("cluster_locality_budget", 0) or 0)
         if self.cluster_locality_budget < 0:
             raise ValueError("cluster_locality_budget must be >= 0 (0 = half the clusters)")
+        # A physical page contains the same expert id across all layers.
+        # This optional loss acts on those ids independently of disk clusters.
+        self.lambda_page_budget = float(kwargs.pop("lambda_page_budget", 0.0))
+        self.page_budget_experts = int(kwargs.pop("page_budget_experts", 0))
+        self.page_budget_history = float(kwargs.pop("page_budget_history", 0.8))
+        for key in ("lambda_page_budget", "page_budget_history"):
+            if not math.isfinite(getattr(self, key)) or getattr(self, key) < 0:
+                raise ValueError(f"{key} must be finite and non-negative")
         # Router mass the objective reads: "dispatch" = the top-k experts each token runs, renormalized; "soft" = the
         # whole router softmax (0.3.4 and earlier).
         self.cluster_locality_mass: str = str(kwargs.pop("cluster_locality_mass", "dispatch") or "dispatch")
@@ -358,14 +388,12 @@ class ChronosConfig(ChronosBaseConfig):
         resolved = normalize_model_dimensions(vars(self))
         for key, value in resolved.items():
             setattr(self, key, value)
+        if self.page_budget_experts and not self.num_experts_per_tok <= self.page_budget_experts <= self.num_experts:
+            raise ValueError("page_budget_experts must be 0 (auto) or between top-k and num_experts")
 
     @property
     def virtual_num_hidden_layers(self) -> int:
-        """Executed attention depth, including repeated shared blocks."""
-        if not self.recurrent_enabled:
-            return int(self.num_hidden_layers)
-        return (
-            int(self.prelude_layers)
-            + int(self.recurrent_groups) * int(self.recurrent_depth)
-            + int(self.coda_layers)
-        )
+        """Maximum block calls per training forward, including partial repeats."""
+        from chronos.config_schema import recurrent_dispatch_budget
+        later, _, _ = recurrent_dispatch_budget(self, self.recurrent_depth)
+        return int(self.num_hidden_layers) + later * (int(self.recurrent_depth) - 1)

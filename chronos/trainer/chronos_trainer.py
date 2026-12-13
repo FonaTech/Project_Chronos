@@ -6,7 +6,7 @@ from torch import optim
 from torch.utils.data import DataLoader
 
 from chronos.model.kernel import Logger, is_main_process, save_resume_state, setup_seed
-from chronos.trainer.optim_utils import get_lr  # warmup→cosine override
+from chronos.trainer.supervised import supervised_backward, supervised_forward
 from chronos.data.flexible_dataset import (
     FlexibleDataset as PretrainDataset,
     StreamingSFTDataset as SFTDataset,
@@ -14,16 +14,14 @@ from chronos.data.flexible_dataset import (
 
 from chronos.model.config import ChronosConfig
 from chronos.model.model_chronos import ChronosForCausalLM
-from chronos.model.temporal_loss import lookahead_supervision_loss
 from chronos.trainer.loss_mixin import (
-    chronos_loss_term, collect_router_probs, first_iteration_router_probs, lookahead_teacher,
+    chronos_loss_term, collect_router_probs,
 )
 from chronos.model.checkpoint import save_state_dict_with_config
 from chronos.trainer.device_utils import (
     autocast_context,
     configure_cpu_threads,
     grad_scaler,
-    optimizer_step_with_scaler,
     runtime_summary,
 )
 from chronos.trainer.paged_store import PagedTrainingController
@@ -75,8 +73,6 @@ class ChronosTrainer:
         return collect_router_probs(self.model)
 
     def train_step(self, input_ids, labels, step, total_steps, *, modality_inputs=None, modality_mask=None):
-        if hasattr(self.model.model, "recurrent_controller"):
-            self.model.model.recurrent_controller.set_training_progress(step, total_steps)
         input_ids = input_ids.to(self.device)
         labels = labels.to(self.device)
         if modality_inputs:
@@ -84,11 +80,7 @@ class ChronosTrainer:
         if modality_mask is not None:
             modality_mask = modality_mask.to(self.device)
 
-        lr = get_lr(step, total_steps, self.args.learning_rate)
-        for pg in self.optimizer.param_groups:
-            pg['lr'] = lr
-
-        with self.autocast_ctx:
+        with supervised_forward(self, step, total_steps), self.autocast_ctx:
             paged_masks = self.paged_training.masks_for_forward(self.device)
             result = self.model(
                 input_ids, labels=labels, loss_only=True,
@@ -99,46 +91,23 @@ class ChronosTrainer:
             ce_loss = outputs.loss
             aux_loss = outputs.aux_loss
 
+            metrics = {}
             loss = chronos_loss_term(
                 self.model, ce_loss, lookahead_probs, self.config,
                 aux_loss=aux_loss, input_ids=input_ids, labels=labels,
+                metrics=metrics,
             )
 
-            # Standalone lookahead loss value for logging
-            lookahead_loss_val = 0.0
-            router_4d = first_iteration_router_probs(self.model)
-            if (
-                router_4d is not None
-                and router_4d.shape[1] > 1
-                and lookahead_probs is not None
-                and self.config.lookahead_steps > 0
-            ):
-                teacher = lookahead_teacher(router_4d, lookahead_probs, self.config)
-                la_term = lookahead_supervision_loss(
-                    lookahead_probs, teacher, self.config.lookahead_steps,
-                )
-                lookahead_loss_val = float(la_term.item())
-
-            loss = loss / self.args.accumulation_steps
-
-        self.scaler.scale(loss).backward()
-
-        if step % self.args.accumulation_steps == 0:
-            optimizer_step_with_scaler(
-                self.scaler,
-                self.optimizer,
-                self.model.parameters(),
-                self.args.grad_clip,
-            )
-            self.paged_training.observe()
-
-        return loss.item() * self.args.accumulation_steps, ce_loss.item(), aux_loss.item(), lookahead_loss_val
+        supervised_backward(self, loss, labels, step, total_steps)
+        return loss.item(), ce_loss.item(), aux_loss.item(), float(metrics.get("lookahead", 0.0))
 
     def train_epoch(self, epoch, loader, iters, start_step=0, wandb=None, max_steps=None):
         self.model.train()
         start_time = time.time()
         cap = int(max_steps) if max_steps is not None else None
-        total_steps = cap or (self.args.epochs * iters)
+        total_steps = self.args.epochs * iters
+        if cap is not None:
+            total_steps = min(total_steps, cap)
 
         for local_step, batch in enumerate(loader, start=1):
             if local_step > iters:
@@ -172,7 +141,13 @@ class ChronosTrainer:
                         "lookahead_loss": la_loss, "lr": lr,
                     })
 
-            if (step % self.args.save_interval == 0 or local_step == iters) and is_main_process():
+            # Checkpoints contain completed updates. Defer an interval that
+            # falls inside an accumulation window to the next commit.
+            interval = int(self.args.save_interval or 0)
+            if (interval and step % interval == 0) or local_step == iters or step == total_steps:
+                self._save_pending = True
+            if getattr(self, "_save_pending", False) and not self._pending_micro and is_main_process():
+                self._save_pending = False
                 self._save(epoch, step, wandb)
 
     def _save(self, epoch, step, wandb=None):
@@ -183,7 +158,7 @@ class ChronosTrainer:
             self.model,
             ckp,
             self.config,
-            stage="chronos",
+            tokenizer_path=getattr(self.args, "tokenizer_path", None), stage="chronos",
         )
         # Resume state only; the release checkpoint above keeps its dtype
         # policy (BF16 stays BF16) and is not rewritten here.

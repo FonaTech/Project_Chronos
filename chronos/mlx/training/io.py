@@ -20,7 +20,8 @@ def _torch_tensor(arr) -> torch.Tensor:
 def mlx_state_to_torch(mlx_model, config) -> dict[str, torch.Tensor]:
     sd: dict[str, torch.Tensor] = {}
     sd["model.embed_tokens.weight"] = _torch_tensor(mlx_model.embed_tokens.weight)
-    sd["lm_head.weight"] = _torch_tensor(mlx_model.embed_tokens.weight if mlx_model.lm_head is None else mlx_model.lm_head.weight)
+    sd["lm_head.weight"] = (sd["model.embed_tokens.weight"] if mlx_model.lm_head is None
+                            else _torch_tensor(mlx_model.lm_head.weight))
     sd["model.norm.weight"] = _torch_tensor(mlx_model.norm.weight)
 
     for i, blk in enumerate(mlx_model.layers):

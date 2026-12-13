@@ -131,6 +131,8 @@ def optimizer_step_with_scaler(
     optimizer,
     parameters,
     grad_clip: float,
+    *,
+    grad_multiplier: float = 1.0,
 ) -> None:
     """Unscale -> clip -> step -> zero.
 
@@ -143,7 +145,13 @@ def optimizer_step_with_scaler(
     if masters is not None:
         parameters = [p for g in optimizer.param_groups for p in g["params"] if p.grad is not None]
     scaler.unscale_(optimizer)
-    torch.nn.utils.clip_grad_norm_(parameters, grad_clip)
+    parameters = list(parameters)
+    if grad_multiplier != 1.0:
+        for p in parameters:
+            if p.grad is not None:
+                p.grad.mul_(grad_multiplier)
+    if grad_clip > 0:
+        torch.nn.utils.clip_grad_norm_(parameters, grad_clip)
     scaler.step(optimizer)
     scaler.update()
     optimizer.zero_grad(set_to_none=True)

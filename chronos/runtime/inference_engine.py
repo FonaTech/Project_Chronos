@@ -349,6 +349,27 @@ class ChronosInferenceEngine:
             probs = [p[:, -1:, :] for p in probs]
         return torch.cat([p.detach() for p in probs], dim=1).cpu()
 
+    def _executed_routes(self, moe, *, last_token=False):
+        """Flatten the actual dispatches, whose top-k can vary across the loop."""
+        history = getattr(moe, "iteration_router_probs", None) or ()
+        indices = getattr(moe, "iteration_topk_indices", None) or ()
+        if not indices or len(indices) != len(history):
+            probs = self._virtual_router_probs(moe, last_token=last_token)
+            if probs is None:
+                return None
+            w, ids = self._router_topk(probs.reshape(-1, probs.shape[-1]))
+            return w.flatten(), ids.flatten()
+        weights, ids = [], []
+        for p, idx in zip(history, indices):
+            if last_token:
+                p, idx = p[:, -1:], idx[:, -1:]
+            w = p.detach().float().gather(-1, idx)
+            if getattr(moe, "norm_topk_prob", True):
+                w = w / (w.sum(-1, keepdim=True) + 1e-20)
+            weights.append(w.flatten())
+            ids.append(idx.flatten())
+        return torch.cat(weights).cpu(), torch.cat(ids).cpu()
+
     def _get_current_expert_ids(self, capacity: Optional[int] = None) -> List[int]:
         """Extract active top-k expert IDs from every MoE layer.
 
@@ -361,10 +382,10 @@ class ChronosInferenceEngine:
             return []
         scores = torch.zeros(num_experts, dtype=torch.float32)
         for moe in moe_layers:
-            probs = self._virtual_router_probs(moe, last_token=True)   # [B, D, E]
-            if probs is None:
+            routes = self._executed_routes(moe, last_token=True)
+            if routes is None:
                 continue
-            weights, ids = self._router_topk(probs.reshape(-1, probs.shape[-1]))
+            weights, ids = routes
             scores.index_add_(0, ids.reshape(-1), weights.reshape(-1).to(scores.dtype))
         if capacity is None:
             capacity = num_experts
@@ -469,25 +490,23 @@ class ChronosInferenceEngine:
         store = self.cache_manager.expert_store
         for layer_idx, moe in enumerate(moe_layers):
             # Every loop iteration is a real dispatch: count all of them.
-            probs = self._virtual_router_probs(moe, last_token=not include_all_tokens)
-            if probs is None:
+            routes = self._executed_routes(moe, last_token=not include_all_tokens)
+            if routes is None:
                 continue
-            flat_probs = probs.reshape(-1, probs.shape[-1])
-            weights, ids = self._router_topk(flat_probs)
-            flat_ids = ids.reshape(-1).to(torch.long)
-            flat_weights = weights.reshape(-1).to(torch.float32)
+            flat_weights, flat_ids = routes
+            num_experts = int(self.config.num_experts)
             if flat_ids.numel() == 0:
                 continue
 
             if masks is None:
-                available = torch.ones(probs.shape[-1], dtype=torch.bool)
+                available = torch.ones(num_experts, dtype=torch.bool)
             elif len(masks) == 0:
-                available = torch.zeros(probs.shape[-1], dtype=torch.bool)
+                available = torch.zeros(num_experts, dtype=torch.bool)
             else:
                 raw_mask = masks[min(layer_idx, len(masks) - 1)].detach().cpu()
                 available = raw_mask.to(dtype=torch.bool)
-            if available.numel() < probs.shape[-1]:
-                padded = torch.zeros(probs.shape[-1], dtype=torch.bool)
+            if available.numel() < num_experts:
+                padded = torch.zeros(num_experts, dtype=torch.bool)
                 padded[:available.numel()] = available
                 available = padded
 
@@ -595,10 +614,10 @@ class ChronosInferenceEngine:
             moe = getattr(layer, "mlp", None)
             if not isinstance(moe, ChronosMOEFeedForward):
                 continue
-            probs = self._virtual_router_probs(moe)
-            if probs is None:
+            routes = self._executed_routes(moe)
+            if routes is None:
                 continue
-            weights, expert_ids = self._router_topk(probs.reshape(-1, num_experts))
+            weights, expert_ids = routes
             scores.index_add_(
                 0,
                 expert_ids.reshape(-1).to(torch.long),

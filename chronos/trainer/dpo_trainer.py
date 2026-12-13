@@ -24,12 +24,10 @@ from chronos.data.flexible_dataset import StreamingDPODataset as DPODataset
 
 from chronos.model.config import ChronosConfig
 from chronos.model.model_chronos import ChronosForCausalLM
-from chronos.model.temporal_loss import lookahead_supervision_loss
-from chronos.trainer.optim_utils import get_lr
+from chronos.model.temporal_loss import real_token_mask_torch
+from chronos.trainer.supervised import supervised_forward, update_backward
 from chronos.trainer.loss_mixin import (
     chronos_loss_term,
-    collect_router_probs,
-    router_kl_anchor,
     capture_reference_routing,
 )
 from chronos.model.checkpoint import save_state_dict_with_config
@@ -38,7 +36,6 @@ from chronos.trainer.device_utils import (
     configure_cpu_threads,
     dataloader_kwargs,
     grad_scaler,
-    optimizer_step_with_scaler,
     runtime_summary,
 )
 from chronos.trainer.paged_store import PagedTrainingController
@@ -104,9 +101,6 @@ class ChronosDPOTrainer:
         self._router_ref = capture_reference_routing(self.model, x_calib, self.device)
 
     def train_step(self, batch, step, total_steps):
-        controller = getattr(getattr(self.model, "model", None), "recurrent_controller", None)
-        if controller is not None:
-            controller.set_training_progress(step, total_steps)
         x_c = batch["x_chosen"].to(self.device)
         x_r = batch["x_rejected"].to(self.device)
         y_c = batch["y_chosen"].to(self.device)
@@ -117,78 +111,43 @@ class ChronosDPOTrainer:
         y = torch.cat([y_c, y_r], dim=0)
         m = torch.cat([m_c, m_r], dim=0)
 
-        lr = get_lr(step, total_steps, self.args.learning_rate)
-        for pg in self.optimizer.param_groups:
-            pg["lr"] = lr
-
-        with self.autocast_ctx:
+        token_mask = real_token_mask_torch(x.masked_fill(m == 0, -100), aligned=True)
+        with supervised_forward(self, step, total_steps), self.autocast_ctx:
             with torch.no_grad():
                 ref_out = self.ref_model(x, logits_dtype=torch.float32)
                 ref_logits = ref_out[0].logits if isinstance(ref_out, tuple) else ref_out.logits
             ref_lp = _logits_to_log_probs(ref_logits, y)
 
             paged_masks = self.paged_training.masks_for_forward(self.device)
-            result = self.model(x, available_expert_masks=paged_masks)
+            result = self.model(x, token_mask=token_mask, available_expert_masks=paged_masks)
             outputs, lookahead_probs = result.legacy_tuple()
             pol_lp = _logits_to_log_probs(outputs.logits, y)
             base = dpo_loss(ref_lp, pol_lp, m, beta=self.beta)
 
             # Mix in Chronos regularizers
+            metrics = {}
             loss = chronos_loss_term(
                 self.model, base, lookahead_probs, self.config,
-                aux_loss=outputs.aux_loss,
+                aux_loss=outputs.aux_loss, input_ids=x, token_mask=token_mask,
+                router_ref=self._router_ref, metrics=metrics,
             )
 
-            # Router KL anchor (DPO default: strong)
-            anc_val = 0.0
-            lam = float(getattr(self.config, "lambda_router_anchor", 0.0))
-            if lam > 0.0 and self._router_ref is not None:
-                router_4d = collect_router_probs(self.model)
-                if router_4d is not None and router_4d.shape[1] > 1:
-                    cur = router_4d.mean(dim=2)
-                    ref = self._router_ref
-                    T = min(cur.shape[1], ref.shape[1])
-                    B = min(cur.shape[0], ref.shape[0])
-                    anc = router_kl_anchor(cur[:B, :T, :], ref[:B, :T, :], lam)
-                    loss = loss + anc
-                    anc_val = float(anc.item())
-
-            la_val = 0.0
-            r4 = collect_router_probs(self.model)
-            if (r4 is not None and r4.shape[1] > 1
-                    and lookahead_probs is not None
-                    and self.config.lookahead_steps > 0):
-                la_val = float(lookahead_supervision_loss(
-                    lookahead_probs, r4.mean(dim=2).detach(),
-                    self.config.lookahead_steps,
-                ).item())
-
-            loss = loss / self.args.accumulation_steps
-
-        self.scaler.scale(loss).backward()
-
-        if step % self.args.accumulation_steps == 0:
-            optimizer_step_with_scaler(
-                self.scaler,
-                self.optimizer,
-                self.model.parameters(),
-                self.args.grad_clip,
-            )
-            self.paged_training.observe()
-
+        update_backward(self, loss, x_c.shape[0], x_c.shape[0], token_mask, step, total_steps)
         return (
-            loss.item() * self.args.accumulation_steps,
+            loss.item(),
             float(base.item()),
             float(outputs.aux_loss.item()) if outputs.aux_loss is not None else 0.0,
-            la_val,
-            anc_val,
+            float(metrics.get("lookahead", 0.0)),
+            float(metrics.get("anchor", 0.0)),
         )
 
     def train_epoch(self, epoch, loader, iters, start_step=0, max_steps=None):
         self.model.train()
         start_time = time.time()
         cap = int(max_steps) if max_steps is not None else None
-        total_steps = cap or (self.args.epochs * iters)
+        total_steps = self.args.epochs * iters
+        if cap is not None:
+            total_steps = min(total_steps, cap)
         for local_step, batch in enumerate(loader, start=1):
             if local_step > iters:
                 break
@@ -208,7 +167,8 @@ class ChronosDPOTrainer:
         os.makedirs(self.args.save_dir, exist_ok=True)
         ckp = os.path.join(self.args.save_dir, f"dpo_{self.config.hidden_size}_moe.pth")
         self.model.eval()
-        save_state_dict_with_config(self.model, ckp, self.config, stage="dpo")
+        save_state_dict_with_config(self.model, ckp, self.config,
+                                    tokenizer_path=getattr(self.args, "tokenizer_path", None), stage="dpo")
         self.model.train()
 
 

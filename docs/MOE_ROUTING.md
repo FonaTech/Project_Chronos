@@ -6,7 +6,7 @@ The implementation reference is [`ChronosMOEFeedForward`](../chronos/model/moe_c
 
 ![Supported Chronos block interiors](assets/arch/chronos_block_interior.png)
 
-*Supported block configurations. MLA, multi-head latent attention; SWA, sliding-window attention; MoE, mixture of experts; RMSNorm, root mean square normalization. Routed and shared experts are parallel branches inside the MLP sublayer. The cards are configuration alternatives, not a compulsory four-stage sequence.*
+*Two residual paths inside one block. **a** Root mean square normalization (RMSNorm) precedes each branch. **b** Multi-head latent attention (MLA) stores a compressed history. Sliding-window attention (SWA) keeps the latest keys (K) and values (V). **c** A dense gated network or a mixture of experts (MoE) supplies the feed-forward output. The router weights only the selected branch.*
 
 ## 1. Tensor contract and router
 

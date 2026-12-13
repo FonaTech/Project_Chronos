@@ -14,6 +14,16 @@ This distinction gives the mechanism three separate objects:
 
 *Recorded coefficient sweep on a synthetic stream task. CE, cross-entropy. Cluster reads are software runtime counters per generated token, not physical storage bandwidth or a universal speedup. The final-curve CE difference is distinct from the separate held-out evaluation.*
 
+### Expert pages within a token
+
+The default cluster objective combines a balanced marginal with a penalty on mass outside the stream budget. [Section 9](#9-the-budget-objective-035) gives that objective. The mutual-information derivation below describes the separate `mutual_info` option.
+
+![Training partitions, per-token ranking and offline repacking](assets/arch/chronos_expert_communities.png)
+
+*Locality objectives and storage layout. **a** A document can concentrate dispatches within its cluster budget while other documents favor other groups. **b** The separate per-token objective ranks expert identifiers (IDs) using current dispatches and optional history. **c** Coactivation traces can define a different offline packing. Node positions and counts are schematic.*
+
+The optional `lambda_page_budget` term operates on expert identifiers. It ranks them using first-dispatch votes across physical layers, a soft score and optional previous-token history. The rank is detached. Each layer compares its strongest outside score with its top-k cutoff inside the selected set. The hinge penalizes a gap below the configured implementation margin. This loss changes gate training. The inference store enforces its own capacity. [Torch loss](../chronos/trainer/loss_mixin.py) · [MLX loss](../chronos/mlx/training/trainer.py)
+
 ## 1. Fixed membership and the dispatch axis
 
 Let $E$ be the routed-expert count and $N_c$ the number of clusters. Membership is
@@ -248,7 +258,7 @@ The present collector unions selected expert IDs across physical MoE layers at e
 
 The raw count matrix is symmetrically incremented, then row-normalized. The graph builder consumes upper-triangle entries of that row-normalized matrix as undirected edge weights. Row normalization can break matrix symmetry; this implementation should not be described as a symmetrically normalized similarity metric. [Matrix construction](../chronos/io/cluster_layout.py#L132), [partitioning](../chronos/io/cluster_layout.py#L219).
 
-Storage benefits remain backend-specific. Torch selects requested and budgeted neighboring pages before materialization. The MLX cluster loader loads/evaluates the cluster file before bounded warm-cache admission. Logical page reuse therefore does not establish an identical transient memory or I/O bound on both paths. [Torch page selection](../chronos/io/expert_store.py#L560), [MLX cluster loading](../chronos/mlx/expert_store.py#L290).
+Torch selects a requested page and budgeted neighbors before materialization. The MLX reader limits neighbor evaluation to available warm slots. Both backends can trigger additional reads through the operating system. [Torch storage](../chronos/io/expert_store.py) · [MLX storage](../chronos/mlx/expert_store.py)
 
 ## 7. Interpreting an “expert community”
 

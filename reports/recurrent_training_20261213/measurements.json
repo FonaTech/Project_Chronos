@@ -1,0 +1,3758 @@
+{
+  "evidence": "measured",
+  "split": "dev",
+  "comparison_unit": "one fitted model per arm",
+  "reference": "9031690fe76c1df936093ee70b190dfa1980ea43",
+  "artifacts_sha256": {
+    "a_base/results": "5e8cb4d620834145c8d2f059ee29344f0218326d829b993fa7884481499ca06e",
+    "a_base/run_spec": "77f440009e7e5cde4a7177584d39876b68176296869dd008245f8a6513c48cef",
+    "a_base_score": "25193eafacd10769924af5202c1e42ba621ebc942d4c07ec047e20d833a2b9e8",
+    "a_oldft/results": "d833f422b2824dfcf91a13c6286680d76405a87c9af8c2b0db579d6e33269d6f",
+    "a_oldft/run_spec": "c418f0bff7d0383d0eec916b18740aa7ae3cb56a67ec78e28358fa971b1b629a",
+    "a_oldft_score": "d685e49893e7d5813524fd520b660331028d5994dca7970bf69b8e0fc3dc55e8",
+    "a_new/results": "3f13f1ab0f3d69730fe155e878772ec43c7cfa231f006390a4da28cc3759759a",
+    "a_new/run_spec": "ecaac9727ccf3af162fc2d1e5aa1ac64d71dfbf3c5e2bc7d7d59f2f505d075a1",
+    "a_new_score": "8b9437b01ecf345f2846833069df595c5ab87a9d5fd19242b110b7f86a9a7be4",
+    "a_d1/results": "230045d64de9b449c99eb8403aa644ca3a7839903d1fb7e8433f8a478b0e802b",
+    "a_d1/run_spec": "e97e05bbb0fd1b6b50d66a386f999a9fda8b63a6e8d7bb17f88dc8e534672e9a",
+    "a_d1_score": "b3ab338cdd0bdfd1666a533d6330f3f4db59eb42d616587650cc707a1bc48ef5",
+    "a_noeco/results": "46c45d36fd7f74b2cc1bb9d3d04a36746c4270bba441ae8f4c0605ae6ce4da12",
+    "a_noeco/run_spec": "5d8f468f18fe6f71176531b82ca86de84409a8fe94ca6c8c6ce437b11dc53ad0",
+    "a_hi/results": "6b6d9ac4635e86c078fa3232a3e476371a24add7c080e3aba6ec1fa7ce23bd40",
+    "a_hi/run_spec": "e49416d87f7ed8705df036cdb26534342ef32ef75e907af8a278bb0d213b36b8",
+    "c_default/results": "39445999486f5ff1e23447d8460cbdcddd36a7f220486d89d8512581c75e5a10",
+    "c_default/run_spec": "596afb48c0fe03aba3c1a8c6fbb77a894f323c01453e993e4bcb7bf466355ce0",
+    "f_full/results": "121c06e50aa6a57d73212fc3deae65673218db97730f4baf82d4439527d7842b",
+    "f_full/run_spec": "d6f1797e0fac9e9824972d64ed5f851503bc29f1dc5961c76d7c64a2c8879b02",
+    "f_d1/results": "5298b42b1bfacb1ff24b6af74788eb21cbb1183c73af9b40d1d07b4523196a9a",
+    "f_d1/run_spec": "92d600576ca55b7313df507176b7557463b5d21c0fe0f05100fb3350e2b1b533",
+    "f_g1/results": "8730e0fb26af32c18ae84babc57c4da844a27945865249d681548a3a8be2cfdf",
+    "f_g1/run_spec": "d7723d34a2ce9e5de34569dc497ec4639fce2eb7eaa34fdba849bbc36cbb874c",
+    "f_g1_score": "3e11d9ee42b4711548d9860aa1947092e1fbf08af4246b9c2d16e90664d50fc0",
+    "f_g2/results": "100d8386281b04399cf015408cbbaebbfc99840e3d14d056cb324986f274b690",
+    "f_g2/run_spec": "77e66bc460f8d3fcfcd4579a50211fc61b0ad4a08b414bbd61d3c8e406cf1ad9",
+    "f_g2_score": "d393dcfc244cc6df5fa08adb034ff054362beede56a6f9a50deaa97b2c3e4b5f",
+    "f_g1eco/results": "7b049afc35527f14e1e0bbd929ea454f60484a0412c1864d9737f1a393c5c418",
+    "f_g1eco/run_spec": "9952f5ae2a8e37c53f766501137c10fa18aac54f7608e6b171d9b24bcd77d4ad",
+    "f_g1eco_score": "1938a0b48480f3cbdeba06cd6a384e25d29020ded74d2cde18b2fe5b6695fcdb",
+    "b30_default/results": "6ffd2d6fe70b063d30c145a2a865c962c3c1203b690a3ca7d1943c98fa93b5a9",
+    "b30_default/run_spec": "bec7f87213a91854c569c09923ee9f6f85ba8ab360bc67279aa2fec3f1a59876",
+    "b30_default_score": "f4732305a0a51f5e996f0efde10f5475a39c44a321ef26353df09d2473229f36",
+    "b30_old3/results": "110beb2fcf034f648786d3042053c419c280e59468d14e7b0a4c40df91bb1d02",
+    "b30_old3/run_spec": "c8e1a86a38366bbb2bbe7062c3f0622a5c564311bbee68923d4459b4333f6639",
+    "b30_same/results": "f085654c27899f6caca3adb3e7ed94498cba2518e9ea761f699a6faca8e928ba",
+    "b30_same/run_spec": "6e19469edddb18d46d4742db80f1477261e473e87d811decc13809ab10107df2",
+    "b30_loop/results": "adc99b5a7687b1717b253d9e6fdbfc0cb4c91bf2a97eecf83aeb928363bf79c3",
+    "b30_loop/run_spec": "2526b44e0c9e18faa7bbdd8d4c89b11a119d34aa1eeb7297f45ce29f437d9d7d",
+    "b30_loop_score": "812312773a1b4a3b9e00c8b3ef698702ac65dd6879b510e42b71e4cc25ce52fb",
+    "b30_g1/results": "b168b198159a9d285cd588dcbb9bad0076027d7458d5537e6aec7e8ea2866244",
+    "b30_g1/run_spec": "34327ecaa0ce6edeb7c85ef758a9a60c8a452d8a69eee3dec8511890c911315f",
+    "b30_g1_score": "4e24514e0017b0dcd5a39bda9547adbaf0de761cbaef3838bcf97a2a13e282c0",
+    "p30_g2/results": "e8a5b44b4e6600cfdca457fbc6a668efe57caac1d64dc03e65b87bee13cc72ad",
+    "p30_g2/run_spec": "030410eb251581e2894185c51433a99cf3e9d71331294981801ac7752725b0fd",
+    "p30_g2_score": "7a0ab3aaf3323bf38ee520faeb4d0883e3ede493d05391672c6e1f4095b23f58",
+    "m7_full/results": "ff6a76f78af23065bc71d4533b301df0a37fe21db610005d7af0bcf16af5d23b",
+    "m7_full/run_spec": "65408d4635fba5170f5455173356b119574402ab6304a056d5546fe9288f5768",
+    "m7_full_rec/results": "04dfa7a3c3546e14ace886557d7c4a9b55c3a9974dd6235a87ce6e0ed8380b5f",
+    "m7_full_rec/run_spec": "a0768cf135128fbe6907ddc468fe1430fead98766ac1b1a2c813f6c218830a31",
+    "m7_g1/results": "892df28ff8107d32bfe3da48174f91c502dedb4a4edeb3919d33c6c4e60d1b89",
+    "m7_g1/run_spec": "d5fc97e9c8d8f2ec6e1d8a552ed528d594bde1e1f3c30b3f8ea03bc2c767354f",
+    "m7_g1_rec/results": "a90f57b6ee51092024ceab08b5d1334e100b200da48faad8e9c769724c2f9fe8",
+    "m7_g1_rec/run_spec": "fcac5f2a027bc886fa072d82f147f4de3b57a274f2638b21814e66d9dc391a6d",
+    "m7_low/results": "5116b2293bdab82906e30d4a1bda7a26e8e88044bcae920c3678008f64fd7239",
+    "m7_low/run_spec": "046d8aa71b1c7c3f860eab08c70d9138ed235f0bc956995c12ae7c4ef0b18b0c",
+    "m7_disk/results": "8658044c9722442949260cf30e05638a7b9c9208e45aa1d789b618fd09de65bd",
+    "m7_disk/run_spec": "1fd7194986aef4e989c41986b5f0c85ee6e7d59a566a12c85a18f93935ad8976",
+    "rel_a_base_a_new": "d1ebbe17b9f042e20acec8ebe74cfd7fff28290b0a0fd5af97bd493ca06f47a8",
+    "rel_a_oldft_a_new": "3cb6f047ed10ad9d761695099cfd197213f5790a44e76a9323c4209260f77f29",
+    "rel_a_d1_a_new": "997f067f92a5adf8666b37bcfdcfa47b3a5965b803bcebaa3f110c082425fdfe",
+    "disk037_a_noeco-forecast": "df57942870d2b03f646467aea55b45185aab85b9207fdf390117ca956c8124f5",
+    "disk037_a_new-forecast": "d2a6220695517ef1948dbd67cf182a2aa452480ee05aee8e8368a7eaca11a70d",
+    "disk037_a_hi-forecast": "ac7ce5b7fbe231aed765936376bffba0ee16fbca5a2f882ae10c68b360f3e647",
+    "disk037_p30_g2-forecast": "1bc2ab58238c69224744b8b1b68d4c48ce41c8b42761597774d571142e85cf49",
+    "cap5_p30_g2-forecast": "1b12a7386e45396246ceac98b4c0f242b6899b6a46c3cd1f2ccd16aafd3104ca",
+    "cap6_p30_g2-forecast": "9145e7bce79632102c02eb83b9e3c1b88a27a7ea8d1472184065f8e2074fedc1",
+    "cap8_p30_g2-forecast": "cc570a078329dcf0b30c25784f60f5c3cd9a68014ae7edc561781b98e9f4bc84",
+    "cap12_p30_g2-forecast": "989f96ff47d2f3ab46d4c3a5c4c63f9fe65911381f9eac023ac529c2a8f1bdfa",
+    "history037_a_new-forecast": "d09df2b8d3c4e28be2c16953c4187abdf537aa064dc0d49b4727d8a5346611c8",
+    "prev037_a_new-planned": "d273d8e52892256a471f8dfb9e8d9bd13399593f56afb485c3223cfc30337999",
+    "math037": "d6739c22fbac8eeda67a9174cee86a064ecf3bc94542f34f4888e8f352cb9349",
+    "vp7tf0": "4009c69713ea64d2b713e3724384ab31cbb267789e7169452d221e5bd97e96d5",
+    "kv037": "b73a7e848738a49ff30cecf00c43fcece0029cc3c5879e5ce86f747c36396acd",
+    "kv037fp": "06f8241b0c392be003235fbc9102cc8da3a466e12f753198dd9b98c46f9a0153",
+    "long_dev1": "a25318ebcf2079c6484923de3341e2bf803940cbe5bc5e2ac3286170077e1b1e"
+  },
+  "small": {
+    "controls": {
+      "seed": 1234,
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "torch": "2.15.0",
+      "tf32_env": "0",
+      "tokenizer_sha256": "da370e458cbfa2ac0964d87735f7a4afe8ed15c3a6e5ae9d69a62904d18d3cf5",
+      "seq_len": 256,
+      "steps": 400,
+      "steps_per_context": {
+        "256": 400
+      },
+      "tokens_per_step": 8192,
+      "warmup": 0.05,
+      "valid_sha256": "e4b2adfb8982a64d540578ba85329149b1e13986969972c22d81b79ce772b81a",
+      "step_log_sha256": "7ab3881018532e7926de7eab548b8db7c0bbc5f6b978632b7f9632699f9e45c7",
+      "initial_excluding_dt_sha256": "21df907787fc54701127dda2820bd007e9ca016c2e2af53058431c802cd1228b",
+      "base": "baseline.json",
+      "parameters": 14980333,
+      "train_tokens": 3276800,
+      "dev_tokens": 81920
+    },
+    "arms": {
+      "a_base": {
+        "peak_lr": 0.0015,
+        "micro_tokens": 8192,
+        "code": "fa6842f8a770ba46",
+        "runner_sha256": "d7d94667f9fd076ce3eb020340299b9653ed011b57e8999e864c5d7cda884d39",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "e23055b7526b646a999ed59d97b7385fed18efb446636cae3f63dd839bd7b0ff",
+        "overrides": {},
+        "calls_at_max_depth": 18,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.853892278671265,
+            "ppl": 2575.7403302562107
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 7.4349503993988035,
+            "ppl": 1694.173684875744
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.986482715606689,
+            "ppl": 1081.9093930026238
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 6.698577213287353,
+            "ppl": 811.2507668498822
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 6.615359306335449,
+          "valid.edu_zh.00000.bin": 7.639988899230957,
+          "valid.fw_edu.00000.bin": 6.2527782917022705,
+          "valid.wiki_en.00000.bin": 6.127763986587524,
+          "valid.wiki_zh.00000.bin": 6.856995582580566
+        },
+        "truncated_ce": {
+          "1": 6.841557502746582,
+          "2": 6.755177974700928
+        },
+        "reloaded": {
+          "ce": 6.698577346820099,
+          "ppl": 811.2508751784318,
+          "top1": 0.11129150390625,
+          "top5": 0.22454833984375,
+          "kv_bytes": 393216,
+          "kv_slots": 6,
+          "executed_blocks": 18.0,
+          "mean_depth": 4.0
+        },
+        "routes": {
+          "effective_experts": [
+            22.59772190818221,
+            22.913030524239996,
+            22.99121827808292,
+            23.11905396240937,
+            23.144337961592164,
+            23.388016140581485
+          ],
+          "most_used": 0.069976806640625,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      },
+      "a_oldft": {
+        "peak_lr": 0.005,
+        "micro_tokens": 8192,
+        "code": "fa6842f8a770ba46",
+        "runner_sha256": "d7d94667f9fd076ce3eb020340299b9653ed011b57e8999e864c5d7cda884d39",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "450d0599e36a866cb2dda35dc12ee7a7c69493e81dbe5c560da1b5e5eb8563ce",
+        "overrides": {},
+        "calls_at_max_depth": 18,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.7334850311279295,
+            "ppl": 2283.546580456401
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 7.220436763763428,
+            "ppl": 1367.0860239695553
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.786101293563843,
+            "ppl": 885.4546957388911
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 6.381911706924439,
+            "ppl": 591.0565552111665
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 6.202671766281128,
+          "valid.edu_zh.00000.bin": 7.3884382247924805,
+          "valid.fw_edu.00000.bin": 5.966020107269287,
+          "valid.wiki_en.00000.bin": 5.815860986709595,
+          "valid.wiki_zh.00000.bin": 6.536567449569702
+        },
+        "truncated_ce": {
+          "1": 6.494995069503784,
+          "2": 6.428358745574951
+        },
+        "reloaded": {
+          "ce": 6.381911502573866,
+          "ppl": 591.0564344284331,
+          "top1": 0.12177734375,
+          "top5": 0.24163818359375,
+          "kv_bytes": 393216,
+          "kv_slots": 6,
+          "executed_blocks": 18.0,
+          "mean_depth": 4.0
+        },
+        "routes": {
+          "effective_experts": [
+            23.399538359895466,
+            23.694873753396845,
+            23.713347683373698,
+            23.695008811059232,
+            23.699543626754842,
+            23.592391165174774
+          ],
+          "most_used": 0.060821533203125,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      },
+      "a_new": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "1a176e3b1cd7c2a3",
+        "runner_sha256": "d7d94667f9fd076ce3eb020340299b9653ed011b57e8999e864c5d7cda884d39",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "c789440b04c1a04f17232a241d0e4b27e2ff58c3b0b993a233db12198413bfc0",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75
+        },
+        "calls_at_max_depth": 18,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.324116182327271,
+            "ppl": 1516.433055886358
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 6.816785097122192,
+            "ppl": 913.0449357951383
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.335768127441407,
+            "ppl": 564.402769778771
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 5.891383075714112,
+            "ppl": 361.90548106926946
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.511470794677734,
+          "valid.edu_zh.00000.bin": 6.987920522689819,
+          "valid.fw_edu.00000.bin": 5.5084991455078125,
+          "valid.wiki_en.00000.bin": 5.340491771697998,
+          "valid.wiki_zh.00000.bin": 6.108533143997192
+        },
+        "truncated_ce": {
+          "1": 6.377710056304932,
+          "2": 6.041649341583252
+        },
+        "reloaded": {
+          "ce": 5.891383249415128,
+          "ppl": 361.90554393262477,
+          "top1": 0.1459716796875,
+          "top5": 0.2910400390625,
+          "kv_bytes": 393216,
+          "kv_slots": 6,
+          "executed_blocks": 18.0,
+          "mean_depth": 4.0
+        },
+        "routes": {
+          "effective_experts": [
+            11.948354338083192,
+            11.813945381392392,
+            12.238075583411222,
+            11.108521449721582,
+            11.656772334617273,
+            8.792800393663775
+          ],
+          "most_used": 0.2083740234375,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      },
+      "a_d1": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "1a176e3b1cd7c2a3",
+        "runner_sha256": "d7d94667f9fd076ce3eb020340299b9653ed011b57e8999e864c5d7cda884d39",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "a54d7352528b8beebd741ba177ff39410dfb16f70ab34ac3488969236772a38c",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_enabled": false
+        },
+        "calls_at_max_depth": 6,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.498301410675049,
+            "ppl": 1804.9738997227691
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 6.959018707275391,
+            "ppl": 1052.600141422832
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.4240882873535154,
+            "ppl": 616.5184735446064
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 5.976887226104736,
+            "ppl": 394.2113654962478
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.61053466796875,
+          "valid.edu_zh.00000.bin": 7.096054315567017,
+          "valid.fw_edu.00000.bin": 5.568934202194214,
+          "valid.wiki_en.00000.bin": 5.401925563812256,
+          "valid.wiki_zh.00000.bin": 6.206987380981445
+        },
+        "truncated_ce": {},
+        "reloaded": {
+          "ce": 5.976887093763348,
+          "ppl": 394.2113133257718,
+          "top1": 0.14259033203125,
+          "top5": 0.28494873046875,
+          "kv_bytes": 393216,
+          "kv_slots": 6,
+          "executed_blocks": 6.0,
+          "mean_depth": 1.0
+        },
+        "routes": {
+          "effective_experts": [
+            9.564460683539524,
+            7.886067680135106,
+            6.575679481178734,
+            6.741624433503923,
+            6.703029395065365,
+            6.952600164715122
+          ],
+          "most_used": 0.24093017578125,
+          "unused_ids": 0,
+          "inactive_pairs": 3
+        }
+      },
+      "a_noeco": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "1a176e3b1cd7c2a3",
+        "runner_sha256": "6e98097657174956f222f96f5f3b98bebe91703aeb266e5e77d8f689ac5a54c2",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "fc6caf9ea5c84880c67066257647d2447dfd302bdef526c5fc26898d28b95c1e",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75
+        },
+        "calls_at_max_depth": 18,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.3134698390960695,
+            "ppl": 1500.3742246822603
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 6.820512914657593,
+            "ppl": 916.4549527288891
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.331313943862915,
+            "ppl": 561.8944067318204
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 5.889892292022705,
+            "ppl": 361.3663602363803
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.511993885040283,
+          "valid.edu_zh.00000.bin": 6.990320444107056,
+          "valid.fw_edu.00000.bin": 5.499232530593872,
+          "valid.wiki_en.00000.bin": 5.331829071044922,
+          "valid.wiki_zh.00000.bin": 6.116085529327393
+        },
+        "truncated_ce": {
+          "1": 6.39106330871582,
+          "2": 6.049130058288574
+        }
+      },
+      "a_hi": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "1a176e3b1cd7c2a3",
+        "runner_sha256": "6e98097657174956f222f96f5f3b98bebe91703aeb266e5e77d8f689ac5a54c2",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "da9bea6ad206ab7f3ff346b3de5b4ed7b50f5b2fc5734d9e8557dfea78b1780e",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.08,
+          "page_budget_experts": 5,
+          "page_budget_history": 1.25
+        },
+        "calls_at_max_depth": 18,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.363761472702026,
+            "ppl": 1577.7601169404313
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 6.833178091049194,
+            "ppl": 928.1358304077669
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.345416116714477,
+            "ppl": 569.8744746785665
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 5.9006424903869625,
+            "ppl": 365.27207628807116
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.537581205368042,
+          "valid.edu_zh.00000.bin": 6.997834920883179,
+          "valid.fw_edu.00000.bin": 5.513653039932251,
+          "valid.wiki_en.00000.bin": 5.335848093032837,
+          "valid.wiki_zh.00000.bin": 6.118295192718506
+        },
+        "truncated_ce": {
+          "1": 6.342110443115234,
+          "2": 6.04975528717041
+        }
+      },
+      "c_default": {
+        "peak_lr": 0.0015,
+        "micro_tokens": 8192,
+        "code": "1f9729c55b8e68f3",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "ad7525a7eb42009d6a9a6b531345c8dcdb825f6666a04304614c89bc5390f6cc",
+        "overrides": {},
+        "calls_at_max_depth": 18,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.849977731704712,
+            "ppl": 2565.677182941541
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 7.445728731155396,
+            "ppl": 1712.5328135594334
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.997598361968994,
+            "ppl": 1094.002602614948
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 6.699468898773193,
+            "ppl": 811.9744699939018
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 6.616092205047607,
+          "valid.edu_zh.00000.bin": 7.639302492141724,
+          "valid.fw_edu.00000.bin": 6.252853155136108,
+          "valid.wiki_en.00000.bin": 6.132556200027466,
+          "valid.wiki_zh.00000.bin": 6.8565404415130615
+        },
+        "truncated_ce": {
+          "1": 6.8307877540588375,
+          "2": 6.750444173812866
+        }
+      },
+      "f_full": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "9a58ffdc684dda44",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "270f2f994b417f2c9fe5d24e3cd5c6a26fa224f55188fc13e9119ad05193b523",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75
+        },
+        "calls_at_max_depth": 18,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.358122539520264,
+            "ppl": 1568.8882704475232
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 6.8328522682189945,
+            "ppl": 927.8334718250331
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.345153331756592,
+            "ppl": 569.7247399136216
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 5.906664180755615,
+            "ppl": 367.4782674653655
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.532122373580933,
+          "valid.edu_zh.00000.bin": 6.9976067543029785,
+          "valid.fw_edu.00000.bin": 5.516777038574219,
+          "valid.wiki_en.00000.bin": 5.347676515579224,
+          "valid.wiki_zh.00000.bin": 6.139138221740723
+        },
+        "truncated_ce": {
+          "1": 6.329438018798828,
+          "2": 6.045259857177735
+        }
+      },
+      "f_d1": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "9a58ffdc684dda44",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "a54d7352528b8beebd741ba177ff39410dfb16f70ab34ac3488969236772a38c",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_enabled": false
+        },
+        "calls_at_max_depth": 6,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.4983015060424805,
+            "ppl": 1804.9740718585017
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 6.959018707275391,
+            "ppl": 1052.600141422832
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.4240882873535154,
+            "ppl": 616.5184735446064
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 5.976887226104736,
+            "ppl": 394.2113654962478
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.61053466796875,
+          "valid.edu_zh.00000.bin": 7.096054315567017,
+          "valid.fw_edu.00000.bin": 5.568934202194214,
+          "valid.wiki_en.00000.bin": 5.401925563812256,
+          "valid.wiki_zh.00000.bin": 6.206987380981445
+        },
+        "truncated_ce": {}
+      },
+      "f_g1": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "9a58ffdc684dda44",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "b286117286acbd56cecb4321cb30c89158ec7c17b6232e9993e41337c7ec800f",
+        "weights_sha256": "338615efe44613b1ebdf5d48a9d1a594bd6d68a940261f3c89fc7b9968dcafca",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_order": "block",
+          "recurrent_dt_init": 1,
+          "recurrent_dt_min": 1,
+          "recurrent_dt_max": 1,
+          "recurrent_later_groups": 1
+        },
+        "calls_at_max_depth": 9,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.315202045440674,
+            "ppl": 1502.9754346993639
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 6.797351408004761,
+            "ppl": 895.4724069394482
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.3139204502105715,
+            "ppl": 552.2056052530052
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 5.878915643692016,
+            "ppl": 357.4214592857062
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.532287359237671,
+          "valid.edu_zh.00000.bin": 6.940658092498779,
+          "valid.fw_edu.00000.bin": 5.50692892074585,
+          "valid.wiki_en.00000.bin": 5.328665494918823,
+          "valid.wiki_zh.00000.bin": 6.08603835105896
+        },
+        "truncated_ce": {
+          "1": 5.940486097335816,
+          "2": 5.91002459526062
+        },
+        "reloaded": {
+          "ce": 5.878915554214292,
+          "ppl": 357.42142730444897,
+          "top1": 0.14371337890625,
+          "top5": 0.29073486328125,
+          "kv_bytes": 393216,
+          "kv_slots": 6,
+          "executed_blocks": 9.0,
+          "mean_depth": 4.0
+        },
+        "routes": {
+          "effective_experts": [
+            10.01611180197843,
+            9.912930268748573,
+            7.882889085072866,
+            7.932042665663771,
+            7.328811304133234,
+            7.114741823697775
+          ],
+          "most_used": 0.23140869140625,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      },
+      "f_g2": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "9a58ffdc684dda44",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "b286117286acbd56cecb4321cb30c89158ec7c17b6232e9993e41337c7ec800f",
+        "weights_sha256": "768b957d74850672a2f4de22e3ef8a292351c9eb8286f3bbe576fedddcb02157",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_order": "block",
+          "recurrent_dt_init": 1,
+          "recurrent_dt_min": 1,
+          "recurrent_dt_max": 1,
+          "recurrent_later_groups": 2
+        },
+        "calls_at_max_depth": 12,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.2063172340393065,
+            "ppl": 1347.9190450113877
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 6.749200916290283,
+            "ppl": 853.3765706823706
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.279647922515869,
+            "ppl": 533.600761935697
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 5.853242492675781,
+            "ppl": 348.36211275798547
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.51954197883606,
+          "valid.edu_zh.00000.bin": 6.922006368637085,
+          "valid.fw_edu.00000.bin": 5.481107473373413,
+          "valid.wiki_en.00000.bin": 5.307962894439697,
+          "valid.wiki_zh.00000.bin": 6.035593748092651
+        },
+        "truncated_ce": {
+          "1": 5.9608110904693605,
+          "2": 5.904430294036866
+        },
+        "reloaded": {
+          "ce": 5.853242581810397,
+          "ppl": 348.36214380911,
+          "top1": 0.14705810546875,
+          "top5": 0.29388427734375,
+          "kv_bytes": 393216,
+          "kv_slots": 6,
+          "executed_blocks": 12.0,
+          "mean_depth": 4.0
+        },
+        "routes": {
+          "effective_experts": [
+            10.268673309140274,
+            10.314636635746663,
+            10.075209053585478,
+            10.380120904408573,
+            9.042526117599754,
+            8.313243742147261
+          ],
+          "most_used": 0.184625244140625,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      },
+      "f_g1eco": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "9a58ffdc684dda44",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "b286117286acbd56cecb4321cb30c89158ec7c17b6232e9993e41337c7ec800f",
+        "weights_sha256": "40ce8c5c574e00c813301560f524cfe789b91b7120038c23bf5c3c22de1449d9",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.08,
+          "page_budget_experts": 5,
+          "page_budget_history": 1.25,
+          "recurrent_order": "block",
+          "recurrent_dt_init": 1,
+          "recurrent_dt_min": 1,
+          "recurrent_dt_max": 1,
+          "recurrent_later_groups": 1
+        },
+        "calls_at_max_depth": 9,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 409600,
+            "ce": 7.331142807006836,
+            "ppl": 1527.1259854275274
+          },
+          {
+            "step": 100,
+            "tokens": 819200,
+            "ce": 6.800208330154419,
+            "ppl": 898.0343598006236
+          },
+          {
+            "step": 200,
+            "tokens": 1638400,
+            "ce": 6.315809869766236,
+            "ppl": 553.2499396045094
+          },
+          {
+            "step": 400,
+            "tokens": 3276800,
+            "ce": 5.88060827255249,
+            "ppl": 358.02695345693917
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.538687467575073,
+          "valid.edu_zh.00000.bin": 6.94308066368103,
+          "valid.fw_edu.00000.bin": 5.5045084953308105,
+          "valid.wiki_en.00000.bin": 5.334536552429199,
+          "valid.wiki_zh.00000.bin": 6.082228183746338
+        },
+        "truncated_ce": {
+          "1": 5.94241623878479,
+          "2": 5.91176118850708
+        },
+        "reloaded": {
+          "ce": 5.880608324377167,
+          "ppl": 358.0269720115709,
+          "top1": 0.1443359375,
+          "top5": 0.29117431640625,
+          "kv_bytes": 393216,
+          "kv_slots": 6,
+          "executed_blocks": 9.0,
+          "mean_depth": 4.0
+        },
+        "routes": {
+          "effective_experts": [
+            8.584686267603917,
+            8.489026646497654,
+            8.199493492075689,
+            7.658094476334119,
+            7.714261660573894,
+            7.355284361135261
+          ],
+          "most_used": 0.2207763671875,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      }
+    }
+  },
+  "medium": {
+    "controls": {
+      "seed": 1234,
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "torch": "2.15.0",
+      "tf32_env": "0",
+      "tokenizer_sha256": "da370e458cbfa2ac0964d87735f7a4afe8ed15c3a6e5ae9d69a62904d18d3cf5",
+      "seq_len": 512,
+      "steps": 72,
+      "steps_per_context": {
+        "512": 65,
+        "2048": 4,
+        "4096": 3
+      },
+      "tokens_per_step": 131072,
+      "warmup": 0.02,
+      "valid_sha256": "2a6e52b644ee9256eac9c9145952a7f6e385475d7d2cc599463f0e1df6bedb49",
+      "step_log_sha256": "cfe8fedb6fffb7dd7536ad863154dc2b90b70d2b767e71f86276597e56da9879",
+      "initial_excluding_dt_sha256": "40ecfac9cc44fd1e26386e75bf84e61d62e8e3c482ec345a21699eebaa173bf4",
+      "base": "baseline_30m.json",
+      "parameters": 29683397,
+      "train_tokens": 9437184,
+      "dev_tokens": 61440
+    },
+    "arms": {
+      "b30_default": {
+        "peak_lr": 0.0015,
+        "micro_tokens": 16384,
+        "code": "fa6842f8a770ba46",
+        "runner_sha256": "6e98097657174956f222f96f5f3b98bebe91703aeb266e5e77d8f689ac5a54c2",
+        "initial_sha256": "7cb6e7d90e75b1f689645c03ab5086a8f73b8c730285463712aeecbeb1e3ba0d",
+        "weights_sha256": "7f4b22828d94650c84327841ffad65353c78e1e7b4e48efb41f6cf0f99627914",
+        "overrides": {},
+        "calls_at_max_depth": 34,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 6553600,
+            "ce": 7.3982741355896,
+            "ppl": 1633.1633777692807
+          },
+          {
+            "step": 72,
+            "tokens": 9437184,
+            "ce": 7.280388069152832,
+            "ppl": 1451.5512180799735
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 7.389738082885742,
+          "valid.edu_zh.00000.bin": 7.895369052886963,
+          "valid.fw_edu.00000.bin": 6.966104507446289,
+          "valid.wiki_en.00000.bin": 6.927129745483398,
+          "valid.wiki_zh.00000.bin": 7.223598957061768
+        },
+        "truncated_ce": {
+          "1": 7.4131324768066404,
+          "4": 7.28548526763916
+        },
+        "reloaded": {
+          "ce": 7.2803881877713135,
+          "ppl": 1451.5513902607847,
+          "top1": 0.0740234375,
+          "top5": 0.17130533854166666,
+          "kv_bytes": 1179648,
+          "kv_slots": 6,
+          "executed_blocks": 30.0,
+          "mean_depth": 4.819786930084229
+        },
+        "routes": {
+          "effective_experts": [
+            14.53839570904639,
+            15.835057444881592,
+            15.464475626273233,
+            15.63961524015596,
+            15.308799846112827,
+            14.641395753055297
+          ],
+          "most_used": 0.10550478980654762,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      },
+      "b30_old3": {
+        "peak_lr": 0.003,
+        "micro_tokens": 16384,
+        "code": "fa6842f8a770ba46",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "7cb6e7d90e75b1f689645c03ab5086a8f73b8c730285463712aeecbeb1e3ba0d",
+        "weights_sha256": "cbfcb334d0c5939c3840ddec6d4ad0614b6ac68f5e4184d12db3f5198b89c7d5",
+        "overrides": {},
+        "calls_at_max_depth": 34,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 6553600,
+            "ce": 7.343666648864746,
+            "ppl": 1546.3717335673161
+          },
+          {
+            "step": 72,
+            "tokens": 9437184,
+            "ce": 7.193949031829834,
+            "ppl": 1331.350383192374
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 7.22081995010376,
+          "valid.edu_zh.00000.bin": 7.866174697875977,
+          "valid.fw_edu.00000.bin": 6.842661380767822,
+          "valid.wiki_en.00000.bin": 6.830240249633789,
+          "valid.wiki_zh.00000.bin": 7.209848880767822
+        },
+        "truncated_ce": {
+          "1": 7.268056392669678,
+          "4": 7.196207523345947
+        }
+      },
+      "b30_same": {
+        "peak_lr": 0.0015,
+        "micro_tokens": 16384,
+        "code": "3438ca1c09fb1993",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "7cb6e7d90e75b1f689645c03ab5086a8f73b8c730285463712aeecbeb1e3ba0d",
+        "weights_sha256": "226965be44b98926e95148a1e75d0aae36150717989b5cdd98d8d419c1655555",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75
+        },
+        "calls_at_max_depth": 34,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 6553600,
+            "ce": 6.461186790466309,
+            "ppl": 639.8199383666479
+          },
+          {
+            "step": 72,
+            "tokens": 9437184,
+            "ce": 6.296621513366699,
+            "ppl": 542.7351856283368
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.98207426071167,
+          "valid.edu_zh.00000.bin": 7.357081890106201,
+          "valid.fw_edu.00000.bin": 5.791633129119873,
+          "valid.wiki_en.00000.bin": 5.8535027503967285,
+          "valid.wiki_zh.00000.bin": 6.498815536499023
+        },
+        "truncated_ce": {
+          "1": 7.318771457672119,
+          "4": 6.358737277984619
+        }
+      },
+      "b30_loop": {
+        "peak_lr": 0.0025,
+        "micro_tokens": 16384,
+        "code": "3438ca1c09fb1993",
+        "runner_sha256": "6e98097657174956f222f96f5f3b98bebe91703aeb266e5e77d8f689ac5a54c2",
+        "initial_sha256": "7cb6e7d90e75b1f689645c03ab5086a8f73b8c730285463712aeecbeb1e3ba0d",
+        "weights_sha256": "674bc411d4abbe308ec65f1fd2b5a820acf58dc49faf3ebf4f772cbf4cd0b40b",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75
+        },
+        "calls_at_max_depth": 34,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 6553600,
+            "ce": 6.4877927780151365,
+            "ppl": 657.0714588974032
+          },
+          {
+            "step": 72,
+            "tokens": 9437184,
+            "ce": 6.277990341186523,
+            "ppl": 532.7170079248106
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.980339527130127,
+          "valid.edu_zh.00000.bin": 7.293399810791016,
+          "valid.fw_edu.00000.bin": 5.794804096221924,
+          "valid.wiki_en.00000.bin": 5.854533672332764,
+          "valid.wiki_zh.00000.bin": 6.466874599456787
+        },
+        "truncated_ce": {
+          "1": 6.643851947784424,
+          "4": 6.3107099533081055
+        },
+        "reloaded": {
+          "ce": 6.277990377013444,
+          "ppl": 532.717027010421,
+          "top1": 0.11110026041666667,
+          "top5": 0.247412109375,
+          "kv_bytes": 1179648,
+          "kv_slots": 6,
+          "executed_blocks": 34.0,
+          "mean_depth": 5.5298895835876465
+        },
+        "routes": {
+          "effective_experts": [
+            10.245054883117957,
+            11.911041520988201,
+            12.530407500487275,
+            12.975929025603891,
+            12.69754742789222,
+            8.412200627049884
+          ],
+          "most_used": 0.2544352213541667,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      },
+      "b30_g1": {
+        "peak_lr": 0.0025,
+        "micro_tokens": 16384,
+        "code": "3438ca1c09fb1993",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "dcf314fedf0700eace7f513dc3e4a60fae8cc091b78042a51aa84d638fc2b8ec",
+        "weights_sha256": "81720cab33ac779cd76c9bd3bbbda4f8912723c1b19f352d906cc1660d5430aa",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_order": "block",
+          "recurrent_dt_init": 1,
+          "recurrent_dt_min": 1,
+          "recurrent_dt_max": 1,
+          "recurrent_later_groups": 1
+        },
+        "calls_at_max_depth": 13,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 6553600,
+            "ce": 6.250127601623535,
+            "ppl": 518.0789281631486
+          },
+          {
+            "step": 72,
+            "tokens": 9437184,
+            "ce": 6.054981327056884,
+            "ppl": 426.23094639408197
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.7429962158203125,
+          "valid.edu_zh.00000.bin": 7.003902435302734,
+          "valid.fw_edu.00000.bin": 5.6203389167785645,
+          "valid.wiki_en.00000.bin": 5.660233020782471,
+          "valid.wiki_zh.00000.bin": 6.247436046600342
+        },
+        "truncated_ce": {
+          "1": 6.217947006225586,
+          "4": 6.096456623077392
+        },
+        "reloaded": {
+          "ce": 6.054981194081832,
+          "ppl": 426.2308897160034,
+          "top1": 0.12267252604166666,
+          "top5": 0.26604817708333334,
+          "kv_bytes": 1179648,
+          "kv_slots": 6,
+          "executed_blocks": 13.0,
+          "mean_depth": 6.994648361206055
+        },
+        "routes": {
+          "effective_experts": [
+            10.577838820846555,
+            12.004606556797825,
+            10.442109899939402,
+            8.452965208962498,
+            7.843259909932164,
+            7.087313697990401
+          ],
+          "most_used": 0.2520751953125,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      },
+      "p30_g2": {
+        "peak_lr": 0.0025,
+        "micro_tokens": 16384,
+        "code": "1c158027cd8a88bf",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "dcf314fedf0700eace7f513dc3e4a60fae8cc091b78042a51aa84d638fc2b8ec",
+        "weights_sha256": "309c9d3fafb43dbcb0eb6eeae8d2ba16e410f1574bcceef97ad4205e6043f0dd",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_order": "block",
+          "recurrent_dt_init": 1,
+          "recurrent_dt_min": 1,
+          "recurrent_dt_max": 1,
+          "recurrent_later_groups": 2
+        },
+        "calls_at_max_depth": 20,
+        "trajectory": [
+          {
+            "step": 50,
+            "tokens": 6553600,
+            "ce": 6.198730182647705,
+            "ppl": 492.1237369056253
+          },
+          {
+            "step": 72,
+            "tokens": 9437184,
+            "ce": 6.010155200958252,
+            "ppl": 407.54656698352767
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 5.695383548736572,
+          "valid.edu_zh.00000.bin": 6.954176425933838,
+          "valid.fw_edu.00000.bin": 5.583018779754639,
+          "valid.wiki_en.00000.bin": 5.613557815551758,
+          "valid.wiki_zh.00000.bin": 6.204639434814453
+        },
+        "truncated_ce": {
+          "1": 6.324884414672852,
+          "4": 6.084467792510987
+        },
+        "reloaded": {
+          "ce": 6.010155277287565,
+          "ppl": 407.54659809127816,
+          "top1": 0.12775065104166666,
+          "top5": 0.27150065104166665,
+          "kv_bytes": 1179648,
+          "kv_slots": 6,
+          "executed_blocks": 20.0,
+          "mean_depth": 7.206532669067383
+        },
+        "routes": {
+          "effective_experts": [
+            11.446552229812688,
+            12.359605183481104,
+            11.944499768217469,
+            10.863035335815944,
+            9.07495210252312,
+            7.888123942933851
+          ],
+          "most_used": 0.23274739583333334,
+          "unused_ids": 0,
+          "inactive_pairs": 0
+        }
+      }
+    }
+  },
+  "memory": {
+    "controls": {
+      "seed": 1234,
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "torch": "2.15.0",
+      "tf32_env": "0",
+      "tokenizer_sha256": "da370e458cbfa2ac0964d87735f7a4afe8ed15c3a6e5ae9d69a62904d18d3cf5",
+      "seq_len": 256,
+      "steps": 16,
+      "steps_per_context": {
+        "256": 16
+      },
+      "tokens_per_step": 8192,
+      "warmup": 0.05,
+      "valid_sha256": "6d300b4d37999868983843328ff571e2addeb2960cb97da020bd1855d2b83504",
+      "step_log_sha256": "e3a46000c11290840057411b04eadfca17cbe9220d96afeb52e18b295fa2568b",
+      "initial_excluding_dt_sha256": "21df907787fc54701127dda2820bd007e9ca016c2e2af53058431c802cd1228b",
+      "base": "baseline.json",
+      "parameters": 14980333,
+      "train_tokens": 131072,
+      "dev_tokens": 5120
+    },
+    "arms": {
+      "m7_full": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "1c158027cd8a88bf",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "4b37464306c24f9ea048809433fa1a52c987df1b25ebed5303b5f879d9e0689b",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75
+        },
+        "calls_at_max_depth": 18,
+        "trajectory": [
+          {
+            "step": 16,
+            "tokens": 131072,
+            "ce": 7.911380577087402,
+            "ppl": 2728.1542949256814
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 8.139796257019043,
+          "valid.edu_zh.00000.bin": 8.524497985839844,
+          "valid.fw_edu.00000.bin": 7.604826927185059,
+          "valid.wiki_en.00000.bin": 7.406708717346191,
+          "valid.wiki_zh.00000.bin": 7.881072998046875
+        },
+        "truncated_ce": {
+          "1": 8.185351943969726,
+          "2": 7.940564155578613
+        },
+        "mlx_training_peak_bytes": 3577090326,
+        "process": {
+          "diskio_bytesread": 0,
+          "diskio_byteswritten": 61440,
+          "logical_writes": 376832,
+          "pageins": 0,
+          "phys_footprint_start": 585352680,
+          "phys_footprint_end": 4145205640,
+          "resident_size_start": 557498368,
+          "resident_size_end": 607059968,
+          "lifetime_max_phys_footprint": 5125017560
+        }
+      },
+      "m7_full_rec": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "1c158027cd8a88bf",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "1ae50b7d0202c370650200ff8415b8ba7dfaf6a1dd3bbb60db6ea03d154e0abc",
+        "weights_sha256": "4b37464306c24f9ea048809433fa1a52c987df1b25ebed5303b5f879d9e0689b",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "activation_checkpointing": true
+        },
+        "calls_at_max_depth": 18,
+        "trajectory": [
+          {
+            "step": 16,
+            "tokens": 131072,
+            "ce": 7.911380577087402,
+            "ppl": 2728.1542949256814
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 8.139796257019043,
+          "valid.edu_zh.00000.bin": 8.524497985839844,
+          "valid.fw_edu.00000.bin": 7.604826927185059,
+          "valid.wiki_en.00000.bin": 7.406708717346191,
+          "valid.wiki_zh.00000.bin": 7.881072998046875
+        },
+        "truncated_ce": {
+          "1": 8.185351943969726,
+          "2": 7.940564155578613
+        },
+        "mlx_training_peak_bytes": 2296700070,
+        "process": {
+          "diskio_bytesread": 0,
+          "diskio_byteswritten": 40960,
+          "logical_writes": 221184,
+          "pageins": 0,
+          "phys_footprint_start": 582698472,
+          "phys_footprint_end": 4291481872,
+          "resident_size_start": 555204608,
+          "resident_size_end": 683409408,
+          "lifetime_max_phys_footprint": 4292366632
+        }
+      },
+      "m7_g1": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "1c158027cd8a88bf",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "b286117286acbd56cecb4321cb30c89158ec7c17b6232e9993e41337c7ec800f",
+        "weights_sha256": "6ce98d276f85ed8200e3f7517d95c2cc3724f3a6a03df72d3f67b18054b46e45",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_order": "block",
+          "recurrent_dt_init": 1,
+          "recurrent_dt_min": 1,
+          "recurrent_dt_max": 1,
+          "recurrent_later_groups": 1
+        },
+        "calls_at_max_depth": 9,
+        "trajectory": [
+          {
+            "step": 16,
+            "tokens": 131072,
+            "ce": 7.907243824005127,
+            "ppl": 2716.891905160856
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 8.097936630249023,
+          "valid.edu_zh.00000.bin": 8.567532539367676,
+          "valid.fw_edu.00000.bin": 7.630270957946777,
+          "valid.wiki_en.00000.bin": 7.431936264038086,
+          "valid.wiki_zh.00000.bin": 7.808542728424072
+        },
+        "truncated_ce": {
+          "1": 7.9416248321533205,
+          "2": 7.913599300384521
+        },
+        "mlx_training_peak_bytes": 2514463710,
+        "process": {
+          "diskio_bytesread": 0,
+          "diskio_byteswritten": 40960,
+          "logical_writes": 245760,
+          "pageins": 0,
+          "phys_footprint_start": 580077056,
+          "phys_footprint_end": 4021440760,
+          "resident_size_start": 551075840,
+          "resident_size_end": 620462080,
+          "lifetime_max_phys_footprint": 4060090232
+        }
+      },
+      "m7_g1_rec": {
+        "peak_lr": 0.003,
+        "micro_tokens": 8192,
+        "code": "1c158027cd8a88bf",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "b286117286acbd56cecb4321cb30c89158ec7c17b6232e9993e41337c7ec800f",
+        "weights_sha256": "6ce98d276f85ed8200e3f7517d95c2cc3724f3a6a03df72d3f67b18054b46e45",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_order": "block",
+          "recurrent_dt_init": 1,
+          "recurrent_dt_min": 1,
+          "recurrent_dt_max": 1,
+          "recurrent_later_groups": 1,
+          "activation_checkpointing": true
+        },
+        "calls_at_max_depth": 9,
+        "trajectory": [
+          {
+            "step": 16,
+            "tokens": 131072,
+            "ce": 7.907243824005127,
+            "ppl": 2716.891905160856
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 8.097936630249023,
+          "valid.edu_zh.00000.bin": 8.567532539367676,
+          "valid.fw_edu.00000.bin": 7.630270957946777,
+          "valid.wiki_en.00000.bin": 7.431936264038086,
+          "valid.wiki_zh.00000.bin": 7.808542728424072
+        },
+        "truncated_ce": {
+          "1": 7.9416248321533205,
+          "2": 7.913599300384521
+        },
+        "mlx_training_peak_bytes": 1852566018,
+        "process": {
+          "diskio_bytesread": 0,
+          "diskio_byteswritten": 40960,
+          "logical_writes": 258048,
+          "pageins": 0,
+          "phys_footprint_start": 582600168,
+          "phys_footprint_end": 3787886624,
+          "resident_size_start": 552960000,
+          "resident_size_end": 651378688,
+          "lifetime_max_phys_footprint": 3788099616
+        }
+      },
+      "m7_low": {
+        "peak_lr": 0.003,
+        "micro_tokens": 2048,
+        "code": "1c158027cd8a88bf",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "b286117286acbd56cecb4321cb30c89158ec7c17b6232e9993e41337c7ec800f",
+        "weights_sha256": "888b26d5cbd515cefbc1f163f19b24921d5000c22483c425a68769cc07f144de",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_order": "block",
+          "recurrent_dt_init": 1,
+          "recurrent_dt_min": 1,
+          "recurrent_dt_max": 1,
+          "recurrent_later_groups": 1,
+          "activation_checkpointing": true
+        },
+        "calls_at_max_depth": 9,
+        "trajectory": [
+          {
+            "step": 16,
+            "tokens": 131072,
+            "ce": 7.8982648849487305,
+            "ppl": 2692.6062910076716
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 8.08639144897461,
+          "valid.edu_zh.00000.bin": 8.573629379272461,
+          "valid.fw_edu.00000.bin": 7.607619285583496,
+          "valid.wiki_en.00000.bin": 7.41843318939209,
+          "valid.wiki_zh.00000.bin": 7.805251121520996
+        },
+        "truncated_ce": {
+          "1": 7.9380800247192385,
+          "2": 7.908906745910644
+        },
+        "mlx_training_peak_bytes": 1060569926,
+        "process": {
+          "diskio_bytesread": 0,
+          "diskio_byteswritten": 401408,
+          "logical_writes": 618496,
+          "pageins": 19,
+          "phys_footprint_start": 579225064,
+          "phys_footprint_end": 2015039496,
+          "resident_size_start": 551960576,
+          "resident_size_end": 660881408,
+          "lifetime_max_phys_footprint": 2016169992
+        }
+      },
+      "m7_disk": {
+        "peak_lr": 0.003,
+        "micro_tokens": 2048,
+        "code": "1c158027cd8a88bf",
+        "runner_sha256": "dbab55e47985081f6a4ba3b78755c84adf2b2ac69d769a1e71ee9b4dfbd82834",
+        "initial_sha256": "b286117286acbd56cecb4321cb30c89158ec7c17b6232e9993e41337c7ec800f",
+        "weights_sha256": "888b26d5cbd515cefbc1f163f19b24921d5000c22483c425a68769cc07f144de",
+        "overrides": {
+          "lambda_balance": 0.0005,
+          "embedding_scale": 16,
+          "embedding_lr_scale": 4,
+          "router_scope": "shared",
+          "lookahead_input_detach": true,
+          "lambda_lookahead_current": 0.2,
+          "lambda_page_budget": 0.03,
+          "page_budget_experts": 5,
+          "page_budget_history": 0.75,
+          "recurrent_order": "block",
+          "recurrent_dt_init": 1,
+          "recurrent_dt_min": 1,
+          "recurrent_dt_max": 1,
+          "recurrent_later_groups": 1,
+          "activation_checkpointing": true,
+          "optimizer_paging": true,
+          "page_size_mb": 1
+        },
+        "calls_at_max_depth": 9,
+        "trajectory": [
+          {
+            "step": 16,
+            "tokens": 131072,
+            "ce": 7.8982648849487305,
+            "ppl": 2692.6062910076716
+          }
+        ],
+        "ce_per_source": {
+          "valid.cosmo.00000.bin": 8.08639144897461,
+          "valid.edu_zh.00000.bin": 8.573629379272461,
+          "valid.fw_edu.00000.bin": 7.607619285583496,
+          "valid.wiki_en.00000.bin": 7.41843318939209,
+          "valid.wiki_zh.00000.bin": 7.805251121520996
+        },
+        "truncated_ce": {
+          "1": 7.9380800247192385,
+          "2": 7.908906745910644
+        },
+        "mlx_training_peak_bytes": 954237394,
+        "process": {
+          "diskio_bytesread": 24576,
+          "diskio_byteswritten": 1705811968,
+          "logical_writes": 1730953216,
+          "pageins": 0,
+          "phys_footprint_start": 584353304,
+          "phys_footprint_end": 1930252344,
+          "resident_size_start": 554205184,
+          "resident_size_end": 703070208,
+          "lifetime_max_phys_footprint": 1931333688
+        }
+      }
+    }
+  },
+  "comparisons": {
+    "a_base": {
+      "mean": {
+        "ce": -0.8071940974049706,
+        "ppl_change_percent": -55.389195253191545,
+        "top1_pp": 3.4680175781250004,
+        "top5_pp": 6.649169921875001
+      },
+      "low_95": {
+        "ce": -0.8302781465919549,
+        "ppl_change_percent": -56.40719824353515,
+        "top1_pp": 3.204345703125,
+        "top5_pp": 6.34033203125
+      },
+      "high_95": {
+        "ce": -0.78516193615247,
+        "ppl_change_percent": -54.39541545037706,
+        "top1_pp": 3.7402343749999996,
+        "top5_pp": 6.971435546875
+      },
+      "by_seed": [
+        {
+          "ce": -0.8071940974049706,
+          "ppl_change_percent": -55.389195253191545,
+          "top1_pp": 3.4680175781250004,
+          "top5_pp": 6.649169921875001
+        }
+      ],
+      "by_source": {
+        "valid.cosmo.00000.bin": {
+          "ce": -1.1038884161667255,
+          "ppl_change_percent": -66.84207443949074,
+          "top1_pp": 6.695556640625,
+          "top5_pp": 11.4501953125
+        },
+        "valid.edu_zh.00000.bin": {
+          "ce": -0.6520679535645968,
+          "ppl_change_percent": -47.90326741863524,
+          "top1_pp": 0.579833984375,
+          "top5_pp": 3.13720703125
+        },
+        "valid.fw_edu.00000.bin": {
+          "ce": -0.7442796327800778,
+          "ppl_change_percent": -52.492359382597385,
+          "top1_pp": 4.11376953125,
+          "top5_pp": 6.787109375
+        },
+        "valid.wiki_en.00000.bin": {
+          "ce": -0.7872719330136011,
+          "ppl_change_percent": -54.49153953420964,
+          "top1_pp": 3.5888671875,
+          "top5_pp": 6.890869140625
+        },
+        "valid.wiki_zh.00000.bin": {
+          "ce": -0.748462551499852,
+          "ppl_change_percent": -52.690664944701446,
+          "top1_pp": 2.362060546875,
+          "top5_pp": 4.98046875
+        }
+      },
+      "draws": 10000,
+      "scope": "paired windows within source, conditional on the fitted models"
+    },
+    "a_oldft": {
+      "mean": {
+        "ce": -0.4905282531587371,
+        "ppl_change_percent": -38.76971421813604,
+        "top1_pp": 2.41943359375,
+        "top5_pp": 4.940185546875
+      },
+      "low_95": {
+        "ce": -0.5075663602738207,
+        "ppl_change_percent": -39.804125160007175,
+        "top1_pp": 2.1728515625,
+        "top5_pp": 4.654541015625
+      },
+      "high_95": {
+        "ce": -0.47344330658697914,
+        "ppl_change_percent": -37.714610526749844,
+        "top1_pp": 2.668487548828125,
+        "top5_pp": 5.240478515624999
+      },
+      "by_seed": [
+        {
+          "ce": -0.4905282531587371,
+          "ppl_change_percent": -38.76971421813604,
+          "top1_pp": 2.41943359375,
+          "top5_pp": 4.940185546875
+        }
+      ],
+      "by_source": {
+        "valid.cosmo.00000.bin": {
+          "ce": -0.6912006380447764,
+          "ppl_change_percent": -49.90257808705502,
+          "top1_pp": 4.72412109375,
+          "top5_pp": 8.544921875
+        },
+        "valid.edu_zh.00000.bin": {
+          "ce": -0.4005172911989803,
+          "ppl_change_percent": -33.00266149546051,
+          "top1_pp": 0.592041015625,
+          "top5_pp": 2.34375
+        },
+        "valid.fw_edu.00000.bin": {
+          "ce": -0.45752046622151,
+          "ppl_change_percent": -36.714912317168746,
+          "top1_pp": 2.960205078125,
+          "top5_pp": 5.035400390625
+        },
+        "valid.wiki_en.00000.bin": {
+          "ce": -0.47536885315443733,
+          "ppl_change_percent": -37.83442855004006,
+          "top1_pp": 2.593994140625,
+          "top5_pp": 5.303955078125
+        },
+        "valid.wiki_zh.00000.bin": {
+          "ce": -0.4280340171739816,
+          "ppl_change_percent": -34.821075760644504,
+          "top1_pp": 1.226806640625,
+          "top5_pp": 3.472900390625
+        }
+      },
+      "draws": 10000,
+      "scope": "paired windows within source, conditional on the fitted models"
+    },
+    "a_d1": {
+      "mean": {
+        "ce": -0.08550384434821971,
+        "ppl_change_percent": -8.195038625502326,
+        "top1_pp": 0.338134765625,
+        "top5_pp": 0.609130859375
+      },
+      "low_95": {
+        "ce": -0.09112811878271646,
+        "ppl_change_percent": -8.709925632544396,
+        "top1_pp": 0.1806640625,
+        "top5_pp": 0.432098388671875
+      },
+      "high_95": {
+        "ce": -0.07968935987699678,
+        "ppl_change_percent": -7.65968520942531,
+        "top1_pp": 0.49563598632812467,
+        "top5_pp": 0.7922363281250001
+      },
+      "by_seed": [
+        {
+          "ce": -0.08550384434821971,
+          "ppl_change_percent": -8.195038625502326,
+          "top1_pp": 0.338134765625,
+          "top5_pp": 0.609130859375
+        }
+      ],
+      "by_source": {
+        "valid.cosmo.00000.bin": {
+          "ce": -0.09906346330238591,
+          "ppl_change_percent": -9.431477157587274,
+          "top1_pp": 0.7080078125,
+          "top5_pp": 0.921630859375
+        },
+        "valid.edu_zh.00000.bin": {
+          "ce": -0.10813328578694836,
+          "ppl_change_percent": -10.24920365972737,
+          "top1_pp": 0.372314453125,
+          "top5_pp": 0.634765625
+        },
+        "valid.fw_edu.00000.bin": {
+          "ce": -0.06043479968234067,
+          "ppl_change_percent": -5.86448563280419,
+          "top1_pp": 0.140380859375,
+          "top5_pp": 0.042724609375
+        },
+        "valid.wiki_en.00000.bin": {
+          "ce": -0.06143331006750152,
+          "ppl_change_percent": -5.958434009491674,
+          "top1_pp": 0.567626953125,
+          "top5_pp": 0.811767578125
+        },
+        "valid.wiki_zh.00000.bin": {
+          "ce": -0.09845436290192211,
+          "ppl_change_percent": -9.376295030032612,
+          "top1_pp": -0.09765625,
+          "top5_pp": 0.634765625
+        }
+      },
+      "draws": 10000,
+      "scope": "paired windows within source, conditional on the fitted models"
+    }
+  },
+  "paging": {
+    "a_noeco": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "fc6caf9ea5c84880c67066257647d2447dfd302bdef526c5fc26898d28b95c1e",
+      "pages": 6,
+      "dtype": "bfloat16",
+      "page_bytes": 737280,
+      "num_experts": 24,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 6,
+      "expert_bytes_peak": 4423680,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "forecast",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.9424768518518518,
+      "first_use_hit_rate": 0.6787204450625869,
+      "logical_page_reads_per_token": 2.3666666666666667,
+      "history_only": false,
+      "counts": {
+        "cache_hits": 8143,
+        "cache_misses": 497,
+        "prediction_hits": 7437,
+        "prediction_total": 8640,
+        "sync_ssd_loads": 497,
+        "decode_first_hits": 976,
+        "decode_first_total": 1438,
+        "decode_first_predicted": 1078,
+        "page_materializations": 568,
+        "materialized_page_bytes": 418775040,
+        "os_disk_read_bytes": 421101568,
+        "uncached_calls": 568,
+        "uncached_file_bytes": 419716048
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.449899130677967,
+        "lazy_ce": 6.449899130677967,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    },
+    "a_new": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "c789440b04c1a04f17232a241d0e4b27e2ff58c3b0b993a233db12198413bfc0",
+      "pages": 6,
+      "dtype": "bfloat16",
+      "page_bytes": 737280,
+      "num_experts": 24,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 6,
+      "expert_bytes_peak": 4423680,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "forecast",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.9820601851851852,
+      "first_use_hit_rate": 0.8633364750235627,
+      "logical_page_reads_per_token": 0.8375,
+      "history_only": false,
+      "counts": {
+        "cache_hits": 8485,
+        "cache_misses": 155,
+        "prediction_hits": 8195,
+        "prediction_total": 8640,
+        "sync_ssd_loads": 155,
+        "decode_first_hits": 916,
+        "decode_first_total": 1061,
+        "decode_first_predicted": 952,
+        "page_materializations": 201,
+        "materialized_page_bytes": 148193280,
+        "os_disk_read_bytes": 149016576,
+        "uncached_calls": 201,
+        "uncached_file_bytes": 148526384
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.411543484225222,
+        "lazy_ce": 6.411543484225222,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    },
+    "a_hi": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "da9bea6ad206ab7f3ff346b3de5b4ed7b50f5b2fc5734d9e8557dfea78b1780e",
+      "pages": 6,
+      "dtype": "bfloat16",
+      "page_bytes": 737280,
+      "num_experts": 24,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 6,
+      "expert_bytes_peak": 4423680,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "forecast",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.9931712962962963,
+      "first_use_hit_rate": 0.934878587196468,
+      "logical_page_reads_per_token": 0.325,
+      "history_only": false,
+      "counts": {
+        "cache_hits": 8581,
+        "cache_misses": 59,
+        "prediction_hits": 8451,
+        "prediction_total": 8640,
+        "sync_ssd_loads": 59,
+        "decode_first_hits": 847,
+        "decode_first_total": 906,
+        "decode_first_predicted": 860,
+        "page_materializations": 78,
+        "materialized_page_bytes": 57507840,
+        "os_disk_read_bytes": 57827328,
+        "uncached_calls": 78,
+        "uncached_file_bytes": 57637088
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.5012424773064765,
+        "lazy_ce": 6.5012424773064765,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    },
+    "p30_g2": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "309c9d3fafb43dbcb0eb6eeae8d2ba16e410f1574bcceef97ad4205e6043f0dd",
+      "pages": 4,
+      "dtype": "bfloat16",
+      "page_bytes": 2359296,
+      "num_experts": 16,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 4,
+      "expert_bytes_peak": 9437184,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "forecast",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.851657574485942,
+      "first_use_hit_rate": 0.6856392294220666,
+      "logical_page_reads_per_token": 6.379166666666666,
+      "history_only": false,
+      "counts": {
+        "cache_hits": 8118,
+        "cache_misses": 1414,
+        "prediction_hits": 7422,
+        "prediction_total": 9532,
+        "sync_ssd_loads": 1414,
+        "decode_first_hits": 783,
+        "decode_first_total": 1142,
+        "decode_first_predicted": 855,
+        "page_materializations": 1531,
+        "materialized_page_bytes": 3612082176,
+        "os_disk_read_bytes": 3618353152,
+        "uncached_calls": 1531,
+        "uncached_file_bytes": 3614648536
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.574831719903824,
+        "lazy_ce": 6.574831719903824,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    },
+    "p30_g2_5": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "309c9d3fafb43dbcb0eb6eeae8d2ba16e410f1574bcceef97ad4205e6043f0dd",
+      "pages": 5,
+      "dtype": "bfloat16",
+      "page_bytes": 2359296,
+      "num_experts": 16,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 5,
+      "expert_bytes_peak": 11796480,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "forecast",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.9213176668065464,
+      "first_use_hit_rate": 0.8099824868651488,
+      "logical_page_reads_per_token": 3.4291666666666667,
+      "history_only": false,
+      "counts": {
+        "cache_hits": 8782,
+        "cache_misses": 750,
+        "prediction_hits": 8330,
+        "prediction_total": 9532,
+        "sync_ssd_loads": 750,
+        "decode_first_hits": 925,
+        "decode_first_total": 1142,
+        "decode_first_predicted": 982,
+        "page_materializations": 823,
+        "materialized_page_bytes": 1941700608,
+        "os_disk_read_bytes": 1945071616,
+        "uncached_calls": 823,
+        "uncached_file_bytes": 1943079688
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.574831719903824,
+        "lazy_ce": 6.574831719903824,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    },
+    "p30_g2_6": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "309c9d3fafb43dbcb0eb6eeae8d2ba16e410f1574bcceef97ad4205e6043f0dd",
+      "pages": 6,
+      "dtype": "bfloat16",
+      "page_bytes": 2359296,
+      "num_experts": 16,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 6,
+      "expert_bytes_peak": 14155776,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "forecast",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.9659043222828367,
+      "first_use_hit_rate": 0.8896672504378283,
+      "logical_page_reads_per_token": 1.5916666666666666,
+      "history_only": false,
+      "counts": {
+        "cache_hits": 9207,
+        "cache_misses": 325,
+        "prediction_hits": 8997,
+        "prediction_total": 9532,
+        "sync_ssd_loads": 325,
+        "decode_first_hits": 1016,
+        "decode_first_total": 1142,
+        "decode_first_predicted": 1062,
+        "page_materializations": 382,
+        "materialized_page_bytes": 901251072,
+        "os_disk_read_bytes": 902815744,
+        "uncached_calls": 382,
+        "uncached_file_bytes": 901891632
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.574831719903824,
+        "lazy_ce": 6.574831719903824,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    },
+    "p30_g2_8": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "309c9d3fafb43dbcb0eb6eeae8d2ba16e410f1574bcceef97ad4205e6043f0dd",
+      "pages": 8,
+      "dtype": "bfloat16",
+      "page_bytes": 2359296,
+      "num_experts": 16,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 8,
+      "expert_bytes_peak": 18874368,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "forecast",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.9899286613512379,
+      "first_use_hit_rate": 0.946584938704028,
+      "logical_page_reads_per_token": 0.5125,
+      "history_only": false,
+      "counts": {
+        "cache_hits": 9436,
+        "cache_misses": 96,
+        "prediction_hits": 9299,
+        "prediction_total": 9532,
+        "sync_ssd_loads": 96,
+        "decode_first_hits": 1081,
+        "decode_first_total": 1142,
+        "decode_first_predicted": 1098,
+        "page_materializations": 123,
+        "materialized_page_bytes": 290193408,
+        "os_disk_read_bytes": 290697216,
+        "uncached_calls": 123,
+        "uncached_file_bytes": 290399784
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.574831719903824,
+        "lazy_ce": 6.574831719903824,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    },
+    "p30_g2_12": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "309c9d3fafb43dbcb0eb6eeae8d2ba16e410f1574bcceef97ad4205e6043f0dd",
+      "pages": 12,
+      "dtype": "bfloat16",
+      "page_bytes": 2359296,
+      "num_experts": 16,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 12,
+      "expert_bytes_peak": 28311552,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "forecast",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.9977968946705833,
+      "first_use_hit_rate": 0.9824868651488616,
+      "logical_page_reads_per_token": 0.12916666666666668,
+      "history_only": false,
+      "counts": {
+        "cache_hits": 9511,
+        "cache_misses": 21,
+        "prediction_hits": 9459,
+        "prediction_total": 9532,
+        "sync_ssd_loads": 21,
+        "decode_first_hits": 1122,
+        "decode_first_total": 1142,
+        "decode_first_predicted": 1130,
+        "page_materializations": 31,
+        "materialized_page_bytes": 73138176,
+        "os_disk_read_bytes": 73265152,
+        "uncached_calls": 31,
+        "uncached_file_bytes": 73190200
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.574831719903824,
+        "lazy_ce": 6.574831719903824,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    },
+    "a_new_prior": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "c789440b04c1a04f17232a241d0e4b27e2ff58c3b0b993a233db12198413bfc0",
+      "pages": 6,
+      "dtype": "bfloat16",
+      "page_bytes": 737280,
+      "num_experts": 24,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 6,
+      "expert_bytes_peak": 4423680,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "forecast",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.977199074074074,
+      "first_use_hit_rate": 0.8284637134778511,
+      "logical_page_reads_per_token": 0.9625,
+      "history_only": true,
+      "counts": {
+        "cache_hits": 8443,
+        "cache_misses": 197,
+        "prediction_hits": 8063,
+        "prediction_total": 8640,
+        "sync_ssd_loads": 197,
+        "decode_first_hits": 879,
+        "decode_first_total": 1061,
+        "decode_first_predicted": 913,
+        "page_materializations": 231,
+        "materialized_page_bytes": 170311680,
+        "os_disk_read_bytes": 171257856,
+        "uncached_calls": 231,
+        "uncached_file_bytes": 170694464
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.411543484225222,
+        "lazy_ce": 6.411543484225222,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    },
+    "a_new_planned": {
+      "code": "78fc6e023b387147",
+      "runner_sha256": "2eb89f23c931fc662474fe96dd82d1b3ff5e4c04a930abd0ea6d1fae96d6b262",
+      "data_sha256": "324aee4c36ca37c1e32e7224e246574cbf32c6ef8701f71b4cf4bd30d761a84f",
+      "device": "Apple M5 Max",
+      "mlx": "0.32.4",
+      "weights": "c789440b04c1a04f17232a241d0e4b27e2ff58c3b0b993a233db12198413bfc0",
+      "pages": 6,
+      "dtype": "bfloat16",
+      "page_bytes": 737280,
+      "num_experts": 24,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "split": "dev",
+      "prefix": 48,
+      "rows": 2,
+      "decode": 24,
+      "decode_tokens": 240,
+      "page_peak": 6,
+      "expert_bytes_peak": 4423680,
+      "uncached_pages": true,
+      "options": {
+        "paging": "expert",
+        "residency": "planned",
+        "residency_decay": 0.7,
+        "decode_wait_s": 0.012,
+        "verify_wait_s": 0.02,
+        "ram_ratio": 1.0
+      },
+      "hit_rate": 0.9745370370370371,
+      "first_use_hit_rate": 0.8105560791705938,
+      "logical_page_reads_per_token": 1.175,
+      "history_only": false,
+      "counts": {
+        "cache_hits": 8420,
+        "cache_misses": 220,
+        "prediction_hits": 6994,
+        "prediction_total": 8640,
+        "sync_ssd_loads": 220,
+        "decode_first_hits": 860,
+        "decode_first_total": 1061,
+        "decode_first_predicted": 735,
+        "page_materializations": 282,
+        "materialized_page_bytes": 207912960,
+        "os_disk_read_bytes": 209068032,
+        "uncached_calls": 282,
+        "uncached_file_bytes": 208380208
+      },
+      "agreement": {
+        "max_abs": 0.0,
+        "full_ce": 6.411543484225222,
+        "lazy_ce": 6.411543484225222,
+        "greedy_matches": 250,
+        "total_predictions": 250,
+        "greedy_stream_identical": true
+      },
+      "greedy_tokens": 120
+    }
+  },
+  "numerics": {
+    "reference": {
+      "code": "fa6842f8a770ba46",
+      "device": "Apple M5 Max",
+      "torch": "2.15.0",
+      "mlx": "0.32.4",
+      "repeated_row_bf16": {
+        "expected": 8192,
+        "torch_cpu": 256.0,
+        "mlx_metal": 256.0
+      },
+      "shared_value_bf16": {
+        "torch_swa": {
+          "expected": 0.005859375,
+          "minimum": 0.0,
+          "maximum": 0.0,
+          "coefficients": [
+            1.0,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            -1.0
+          ],
+          "relative_l2": 1.0,
+          "different": 1024,
+          "elements": 1024
+        },
+        "torch_mla": {
+          "expected": 0.005859375,
+          "minimum": 0.0,
+          "maximum": 0.0,
+          "coefficients": [
+            1.0,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            -1.0
+          ],
+          "relative_l2": 1.0,
+          "different": 1024,
+          "elements": 1024
+        },
+        "mlx_swa": {
+          "expected": 0.005859375,
+          "minimum": 0.0,
+          "maximum": 0.0,
+          "coefficients": [
+            1.0,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            -1.0
+          ],
+          "relative_l2": 1.0,
+          "different": 1024,
+          "elements": 1024
+        },
+        "mlx_mla": {
+          "expected": 0.005859375,
+          "minimum": 0.0,
+          "maximum": 0.0,
+          "coefficients": [
+            1.0,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            -1.0
+          ],
+          "relative_l2": 1.0,
+          "different": 1024,
+          "elements": 1024
+        }
+      },
+      "interpolation_bf16": [
+        {
+          "dt": 0.25,
+          "fixed": false,
+          "relative_l2": 0.0015581803515871014,
+          "different": 10539,
+          "elements": 65536
+        },
+        {
+          "dt": 0.8984375,
+          "fixed": false,
+          "relative_l2": 0.003820553728419343,
+          "different": 29652,
+          "elements": 65536
+        },
+        {
+          "dt": 1.0,
+          "fixed": true,
+          "relative_l2": 0.00261910445302942,
+          "different": 23348,
+          "elements": 65536
+        }
+      ],
+      "offset": {
+        "logit": 33554432,
+        "classes": 7,
+        "expected": 1.9459101490553132,
+        "ce": 0.0
+      },
+      "readout_bf16": {
+        "rows": 8192,
+        "vocab": 32768,
+        "width": 160,
+        "chunk": 1024,
+        "seed": 135,
+        "implementation": "chunked_lm_loss",
+        "input_sha256": "4e43ce36b253c88cc6c0e5da88f5657082deb0cdcb51059dfec84d72ddca0e77",
+        "ce": 10.596319198608398,
+        "reference": 10.596319198608398,
+        "hidden": {
+          "dtype": "mlx.core.bfloat16",
+          "vs_fp32": {
+            "relative_l2": 0.0016556158287379592,
+            "different": 1310703,
+            "elements": 1310720
+          },
+          "vs_once_rounded": {
+            "relative_l2": 0.0001151600983073098,
+            "different": 674,
+            "elements": 1310720
+          }
+        },
+        "head": {
+          "dtype": "mlx.core.bfloat16",
+          "vs_fp32": {
+            "relative_l2": 0.004251175392026621,
+            "different": 5242845,
+            "elements": 5242880
+          },
+          "vs_once_rounded": {
+            "relative_l2": 0.004542845298663972,
+            "different": 2399555,
+            "elements": 5242880
+          }
+        }
+      }
+    },
+    "candidate": {
+      "code": "78fc6e023b387147",
+      "device": "Apple M5 Max",
+      "torch": "2.15.0",
+      "mlx": "0.32.4",
+      "repeated_row_bf16": {
+        "expected": 8192,
+        "torch_cpu": 8192.0,
+        "mlx_metal": 8192.0
+      },
+      "shared_value_bf16": {
+        "torch_swa": {
+          "expected": 0.005859375,
+          "minimum": 0.005859375,
+          "maximum": 0.005859375,
+          "coefficients": [
+            1.0,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            -1.0
+          ],
+          "relative_l2": 0.0,
+          "different": 0,
+          "elements": 1024
+        },
+        "torch_mla": {
+          "expected": 0.005859375,
+          "minimum": 0.005859375,
+          "maximum": 0.005859375,
+          "coefficients": [
+            1.0,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            -1.0
+          ],
+          "relative_l2": 0.0,
+          "different": 0,
+          "elements": 1024
+        },
+        "mlx_swa": {
+          "expected": 0.005859375,
+          "minimum": 0.005859375,
+          "maximum": 0.005859375,
+          "coefficients": [
+            1.0,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            -1.0
+          ],
+          "relative_l2": 0.0,
+          "different": 0,
+          "elements": 1024
+        },
+        "mlx_mla": {
+          "expected": 0.005859375,
+          "minimum": 0.005859375,
+          "maximum": 0.005859375,
+          "coefficients": [
+            1.0,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            0.0009765625,
+            -1.0
+          ],
+          "relative_l2": 0.0,
+          "different": 0,
+          "elements": 1024
+        }
+      },
+      "interpolation_bf16": [
+        {
+          "dt": 0.25,
+          "fixed": false,
+          "relative_l2": 0.0,
+          "different": 0,
+          "elements": 65536
+        },
+        {
+          "dt": 0.8984375,
+          "fixed": false,
+          "relative_l2": 0.0,
+          "different": 0,
+          "elements": 65536
+        },
+        {
+          "dt": 1.0,
+          "fixed": true,
+          "relative_l2": 0.0,
+          "different": 0,
+          "elements": 65536
+        }
+      ],
+      "offset": {
+        "logit": 33554432,
+        "classes": 7,
+        "expected": 1.9459101490553132,
+        "ce": 1.945910096168518
+      },
+      "readout_bf16": {
+        "rows": 8192,
+        "vocab": 32768,
+        "width": 160,
+        "chunk": 1024,
+        "seed": 135,
+        "implementation": "fused_chunked_ce",
+        "input_sha256": "4e43ce36b253c88cc6c0e5da88f5657082deb0cdcb51059dfec84d72ddca0e77",
+        "ce": 10.596318244934082,
+        "reference": 10.596319198608398,
+        "hidden": {
+          "dtype": "mlx.core.bfloat16",
+          "vs_fp32": {
+            "relative_l2": 0.0016556158287379592,
+            "different": 1310703,
+            "elements": 1310720
+          },
+          "vs_once_rounded": {
+            "relative_l2": 0.0001151600983073098,
+            "different": 674,
+            "elements": 1310720
+          }
+        },
+        "head": {
+          "dtype": "mlx.core.bfloat16",
+          "vs_fp32": {
+            "relative_l2": 0.0016586733657025106,
+            "different": 5242811,
+            "elements": 5242880
+          },
+          "vs_once_rounded": {
+            "relative_l2": 7.226148570597536e-05,
+            "different": 2149,
+            "elements": 5242880
+          }
+        }
+      }
+    }
+  },
+  "optimizer": {
+    "mlx": {
+      "optimizer_dense_bytes": 179764008,
+      "tokens": 1280,
+      "identical_tensors_at_step_3": 526,
+      "optimizer_paged_bytes": 73595692,
+      "first_3_updates": {
+        "read_bytes": 212628300,
+        "written_bytes": 318942450,
+        "page_count": 26,
+        "max_page_payload": 4177920
+      },
+      "identical_tensors_at_step_5": 526,
+      "last_2_updates": {
+        "read_bytes": 212628300,
+        "written_bytes": 212628300,
+        "page_count": 26,
+        "max_page_payload": 4177920
+      },
+      "depths": [
+        2.0,
+        2.0,
+        2.0,
+        3.0,
+        4.0
+      ]
+    },
+    "torch": {
+      "device": "mps",
+      "ce": [
+        5.850619316101074,
+        6.19812536239624,
+        6.194389820098877,
+        5.824435710906982,
+        5.488133430480957,
+        5.627368927001953,
+        5.86443567276001
+      ],
+      "routing": {
+        "paged_steps": 4,
+        "active_experts": 3,
+        "route_tokens": 735,
+        "cold_route_tokens": 434,
+        "fallback_weight_mass": 0.46692646831071294,
+        "enabled": true,
+        "active_budget": 1,
+        "weight_store": {
+          "loads": 3,
+          "stores": 13,
+          "hits": 1,
+          "misses": 0,
+          "errors": 0,
+          "evictions": 11,
+          "resident_pages": 1,
+          "capacity": 2
+        }
+      },
+      "resident_expert_elements": 294912,
+      "resident_master_elements": 294912,
+      "peak_expert_optimizer_bytes": 786432,
+      "loads_including_restore": 11,
+      "restored_tensors": 36,
+      "total_expert_elements": 1179648,
+      "resume_compute_identical": 90,
+      "resume_master_identical": 90,
+      "master_tensors": 90,
+      "max_abs_master_difference": 0.0
+    }
+  },
+  "kv": {
+    "bf16": {
+      "weights": "309c9d3fafb43dbcb0eb6eeae8d2ba16e410f1574bcceef97ad4205e6043f0dd",
+      "data_sha256": "5c1915c7ad869e4cbbf98e54ca5df1d3a2ebdc84a29fa8427ed48460d83e44c6",
+      "split": "dev",
+      "dtype": "bfloat16",
+      "steps": 8,
+      "window": 1024,
+      "device": "Apple M5 Max",
+      "layers": 6,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "modes": {
+        "auto": {
+          "256": {
+            "tokens": 256,
+            "slots": 6,
+            "bytes": 589824,
+            "by_layer": [
+              65536,
+              131072,
+              65536,
+              131072,
+              65536,
+              131072
+            ],
+            "hypothetical_one_slot_per_call": 1966080,
+            "maximum_calls": 20,
+            "max_abs": 0.25060272216796875,
+            "rmse": 0.013789935358179614,
+            "mean_kl": 6.20306326505429e-05,
+            "max_kl": 0.0016215267637120414,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 137058571
+          },
+          "512": {
+            "tokens": 512,
+            "slots": 6,
+            "bytes": 1179648,
+            "by_layer": [
+              131072,
+              262144,
+              131072,
+              262144,
+              131072,
+              262144
+            ],
+            "hypothetical_one_slot_per_call": 3932160,
+            "maximum_calls": 20,
+            "max_abs": 1.758007526397705,
+            "rmse": 0.07679266719744668,
+            "mean_kl": 0.0006338417728601906,
+            "max_kl": 0.02215084858703786,
+            "same_greedy": 38,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 151011855
+          },
+          "1024": {
+            "tokens": 1024,
+            "slots": 6,
+            "bytes": 2359296,
+            "by_layer": [
+              262144,
+              524288,
+              262144,
+              524288,
+              262144,
+              524288
+            ],
+            "hypothetical_one_slot_per_call": 7864320,
+            "maximum_calls": 20,
+            "max_abs": 0.44575071334838867,
+            "rmse": 0.019038342978923862,
+            "mean_kl": 0.00016092177583643144,
+            "max_kl": 0.005333877757808657,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 207556175
+          },
+          "1025": {
+            "tokens": 1025,
+            "slots": 6,
+            "bytes": 2360064,
+            "by_layer": [
+              262400,
+              524288,
+              262400,
+              524288,
+              262400,
+              524288
+            ],
+            "hypothetical_one_slot_per_call": 7866880,
+            "maximum_calls": 20,
+            "max_abs": 0.5747672319412231,
+            "rmse": 0.0224023766111222,
+            "mean_kl": 0.0003546497959420402,
+            "max_kl": 0.01326785327988512,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 207605327
+          },
+          "2048": {
+            "tokens": 2048,
+            "slots": 6,
+            "bytes": 3145728,
+            "by_layer": [
+              524288,
+              524288,
+              524288,
+              524288,
+              524288,
+              524288
+            ],
+            "hypothetical_one_slot_per_call": 10485760,
+            "maximum_calls": 20,
+            "max_abs": 0.0535353422164917,
+            "rmse": 0.007485255854011458,
+            "mean_kl": 2.0659945739291568e-05,
+            "max_kl": 3.382472761503312e-05,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 334517835
+          },
+          "4096": {
+            "tokens": 4096,
+            "slots": 6,
+            "bytes": 4718592,
+            "by_layer": [
+              1048576,
+              524288,
+              1048576,
+              524288,
+              1048576,
+              524288
+            ],
+            "hypothetical_one_slot_per_call": 15728640,
+            "maximum_calls": 20,
+            "max_abs": 0.041756629943847656,
+            "rmse": 0.00715310798100248,
+            "mean_kl": 2.0878998243228644e-05,
+            "max_kl": 6.457569891268238e-05,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 504753387
+          }
+        },
+        "int8": {
+          "256": {
+            "tokens": 256,
+            "slots": 6,
+            "bytes": 331776,
+            "by_layer": [
+              36864,
+              73728,
+              36864,
+              73728,
+              36864,
+              73728
+            ],
+            "hypothetical_one_slot_per_call": 1105920,
+            "maximum_calls": 20,
+            "max_abs": 0.3832387924194336,
+            "rmse": 0.023410092926612745,
+            "mean_kl": 0.00013041861079712957,
+            "max_kl": 0.002701261974938241,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 124600055
+          },
+          "512": {
+            "tokens": 512,
+            "slots": 6,
+            "bytes": 663552,
+            "by_layer": [
+              73728,
+              147456,
+              73728,
+              147456,
+              73728,
+              147456
+            ],
+            "hypothetical_one_slot_per_call": 2211840,
+            "maximum_calls": 20,
+            "max_abs": 0.17680597305297852,
+            "rmse": 0.010445427460165314,
+            "mean_kl": 4.222450118171611e-05,
+            "max_kl": 0.0007372623827002915,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 150485335
+          },
+          "1024": {
+            "tokens": 1024,
+            "slots": 6,
+            "bytes": 1327104,
+            "by_layer": [
+              147456,
+              294912,
+              147456,
+              294912,
+              147456,
+              294912
+            ],
+            "hypothetical_one_slot_per_call": 4423680,
+            "maximum_calls": 20,
+            "max_abs": 0.4370148181915283,
+            "rmse": 0.01853802530380757,
+            "mean_kl": 0.0001464651006592126,
+            "max_kl": 0.004892766808086852,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 206496103
+          },
+          "1025": {
+            "tokens": 1025,
+            "slots": 6,
+            "bytes": 1327536,
+            "by_layer": [
+              147600,
+              294912,
+              147600,
+              294912,
+              147600,
+              294912
+            ],
+            "hypothetical_one_slot_per_call": 4425120,
+            "maximum_calls": 20,
+            "max_abs": 0.4413261413574219,
+            "rmse": 0.018331591137183013,
+            "mean_kl": 0.0001473255854880886,
+            "max_kl": 0.004862363290547489,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 206573503
+          },
+          "2048": {
+            "tokens": 2048,
+            "slots": 6,
+            "bytes": 1769472,
+            "by_layer": [
+              294912,
+              294912,
+              294912,
+              294912,
+              294912,
+              294912
+            ],
+            "hypothetical_one_slot_per_call": 5898240,
+            "maximum_calls": 20,
+            "max_abs": 0.32159584760665894,
+            "rmse": 0.012964168512022067,
+            "mean_kl": 0.00011892864308331105,
+            "max_kl": 0.003965969396441223,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 312887515
+          },
+          "4096": {
+            "tokens": 4096,
+            "slots": 6,
+            "bytes": 2654208,
+            "by_layer": [
+              589824,
+              294912,
+              589824,
+              294912,
+              589824,
+              294912
+            ],
+            "hypothetical_one_slot_per_call": 8847360,
+            "maximum_calls": 20,
+            "max_abs": 0.05007147789001465,
+            "rmse": 0.007985265100671596,
+            "mean_kl": 2.2283266600735367e-05,
+            "max_kl": 5.117423057489801e-05,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 493962683
+          }
+        }
+      }
+    },
+    "fp32": {
+      "weights": "309c9d3fafb43dbcb0eb6eeae8d2ba16e410f1574bcceef97ad4205e6043f0dd",
+      "data_sha256": "5c1915c7ad869e4cbbf98e54ca5df1d3a2ebdc84a29fa8427ed48460d83e44c6",
+      "split": "dev",
+      "dtype": "float32",
+      "steps": 8,
+      "window": 1024,
+      "device": "Apple M5 Max",
+      "layers": 6,
+      "sources": [
+        "valid.cosmo.00000.bin",
+        "valid.edu_zh.00000.bin",
+        "valid.fw_edu.00000.bin",
+        "valid.wiki_en.00000.bin",
+        "valid.wiki_zh.00000.bin"
+      ],
+      "modes": {
+        "auto": {
+          "1024": {
+            "tokens": 1024,
+            "slots": 6,
+            "bytes": 4718592,
+            "by_layer": [
+              524288,
+              1048576,
+              524288,
+              1048576,
+              524288,
+              1048576
+            ],
+            "hypothetical_one_slot_per_call": 15728640,
+            "maximum_calls": 20,
+            "max_abs": 7.62939453125e-06,
+            "rmse": 9.601386817389189e-07,
+            "mean_kl": 1.3848447117935275e-12,
+            "max_kl": 5.626030853466351e-12,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 395660613
+          },
+          "1025": {
+            "tokens": 1025,
+            "slots": 6,
+            "bytes": 4720128,
+            "by_layer": [
+              524800,
+              1048576,
+              524800,
+              1048576,
+              524800,
+              1048576
+            ],
+            "hypothetical_one_slot_per_call": 15733760,
+            "maximum_calls": 20,
+            "max_abs": 7.62939453125e-06,
+            "rmse": 9.629725637994354e-07,
+            "mean_kl": 1.2279094955210764e-12,
+            "max_kl": 5.8445815741683234e-12,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 395673041
+          },
+          "2048": {
+            "tokens": 2048,
+            "slots": 6,
+            "bytes": 6291456,
+            "by_layer": [
+              1048576,
+              1048576,
+              1048576,
+              1048576,
+              1048576,
+              1048576
+            ],
+            "hypothetical_one_slot_per_call": 20971520,
+            "maximum_calls": 20,
+            "max_abs": 8.58306884765625e-06,
+            "rmse": 9.956813047124638e-07,
+            "mean_kl": 1.4648906881535192e-12,
+            "max_kl": 3.660017598946198e-12,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 632237225
+          },
+          "4096": {
+            "tokens": 4096,
+            "slots": 6,
+            "bytes": 9437184,
+            "by_layer": [
+              2097152,
+              1048576,
+              2097152,
+              1048576,
+              2097152,
+              1048576
+            ],
+            "hypothetical_one_slot_per_call": 31457280,
+            "maximum_calls": 20,
+            "max_abs": 1.1444091796875e-05,
+            "rmse": 9.870437493731214e-07,
+            "mean_kl": 1.188444513084665e-12,
+            "max_kl": 3.1925611060952606e-12,
+            "same_greedy": 40,
+            "predictions": 40,
+            "audit_peak_mlx_bytes": 939015701
+          }
+        }
+      }
+    }
+  },
+  "long_dev": {
+    "data_sha256": "859698c7597c16eda779a029ee52b3f36f5c7a0084900800031a8d2c7aaf53c4",
+    "audit_sha256": "0e83848ec85395025f260a65282aaf347bcbdd45422899889c3d4d847e5d4178",
+    "weights_sha256": "81720cab33ac779cd76c9bd3bbbda4f8912723c1b19f352d906cc1660d5430aa",
+    "seq": 4096,
+    "suffix": 128,
+    "split": "dev",
+    "truncations": {
+      "128_to_512": {
+        "windows": 45,
+        "sources": {
+          "valid.cosmo.00000.bin": 9,
+          "valid.edu_zh.00000.bin": 9,
+          "valid.fw_edu.00000.bin": 9,
+          "valid.wiki_en.00000.bin": 9,
+          "valid.wiki_zh.00000.bin": 9
+        },
+        "shorter": {
+          "tokens": 5760,
+          "ce": 5.795776513372261,
+          "ppl": 328.90748590748746,
+          "top1": 0.15520833333333334,
+          "top5": 0.3
+        },
+        "longer": {
+          "tokens": 5760,
+          "ce": 5.814724532341359,
+          "ppl": 335.19904928479446,
+          "top1": 0.15399305555555556,
+          "top5": 0.30086805555555557
+        },
+        "gain": -0.01894801896909889,
+        "win_fraction": 0.35555555555555557,
+        "window_gains": [
+          -0.035557995084673166,
+          0.02184243602096103,
+          -0.006241161376237869,
+          0.019469364924589172,
+          0.02962962817400694,
+          -0.018695081816986203,
+          -0.01098945690318942,
+          -0.014200309931766242,
+          -0.10227103030774742,
+          -0.00645022839307785,
+          0.1523227570578456,
+          -0.007770481053739786,
+          -0.006593674421310425,
+          -0.03326520789414644,
+          -0.030549515038728714,
+          0.012378322891891003,
+          0.012162903789430857,
+          0.004424507729709148,
+          -0.14340874971821904,
+          -0.026833959389477968,
+          0.002252690028399229,
+          -0.01676147384569049,
+          0.02163525205105543,
+          -0.07478973816614598,
+          -0.00804396322928369,
+          -0.008127498673275113,
+          -0.017209928832016885,
+          0.011515392456203699,
+          -0.30061560794729303,
+          -0.04027167129970621,
+          -0.07546817895490676,
+          -0.005338666516763624,
+          -0.07796341925859451,
+          -0.006295129889622331,
+          0.020445918664336205,
+          -0.10318127758364426,
+          -0.031236583317877376,
+          -0.14902075100690126,
+          0.11574666853994131,
+          0.0020099030225537717,
+          0.011361255310475826,
+          0.057196577079594135,
+          -0.021478693932294846,
+          0.04687207816641603,
+          -0.015297075733542442
+        ]
+      },
+      "128_to_1024": {
+        "windows": 37,
+        "sources": {
+          "valid.cosmo.00000.bin": 5,
+          "valid.edu_zh.00000.bin": 9,
+          "valid.fw_edu.00000.bin": 5,
+          "valid.wiki_en.00000.bin": 9,
+          "valid.wiki_zh.00000.bin": 9
+        },
+        "shorter": {
+          "tokens": 4736,
+          "ce": 5.762488517027811,
+          "ppl": 318.139039077905,
+          "top1": 0.15815033783783783,
+          "top5": 0.30088682432432434
+        },
+        "longer": {
+          "tokens": 4736,
+          "ce": 5.828858132575939,
+          "ppl": 339.97025638942824,
+          "top1": 0.15413851351351351,
+          "top5": 0.30046452702702703
+        },
+        "gain": -0.06636961554812769,
+        "win_fraction": 0.2702702702702703,
+        "window_gains": [
+          -0.03649882087484002,
+          0.048277693800628185,
+          -0.06342350982595235,
+          -0.04086368129355833,
+          -0.1787349737714976,
+          -0.01014765352010727,
+          0.14239395316690207,
+          -0.05782606895081699,
+          -0.06302092224359512,
+          -0.11065696366131306,
+          -0.03710538987070322,
+          -0.009697536006569862,
+          0.03329323185607791,
+          -0.03348908666521311,
+          -0.13290866557508707,
+          -0.029856259003281593,
+          -0.03546331526013091,
+          -0.2045008335262537,
+          -0.008505443576723337,
+          0.01038271258585155,
+          -0.5169052709707103,
+          -0.09366589830824523,
+          -0.29968768695835024,
+          -0.07494482096626598,
+          -0.1396733671426773,
+          -0.031548413913697004,
+          0.008041377295739949,
+          -0.23462980600197625,
+          -0.049474611831101356,
+          -0.28219506749883294,
+          0.1096686851233244,
+          0.0050660787856031675,
+          0.029406635090708733,
+          0.04246412497013807,
+          0.005361182615160942,
+          -0.07120016202861734,
+          -0.04340722132474184
+        ]
+      },
+      "128_to_2048": {
+        "windows": 18,
+        "sources": {
+          "valid.edu_zh.00000.bin": 6,
+          "valid.fw_edu.00000.bin": 1,
+          "valid.wiki_en.00000.bin": 6,
+          "valid.wiki_zh.00000.bin": 5
+        },
+        "shorter": {
+          "tokens": 2304,
+          "ce": 5.850001718988652,
+          "ppl": 347.2349773712074,
+          "top1": 0.1506076388888889,
+          "top5": 0.2938368055555556
+        },
+        "longer": {
+          "tokens": 2304,
+          "ce": 5.937456220179633,
+          "ppl": 378.96968693415124,
+          "top1": 0.1440972222222222,
+          "top5": 0.2960069444444444
+        },
+        "gain": -0.08745450119098071,
+        "win_fraction": 0.2777777777777778,
+        "window_gains": [
+          -0.001151244156062603,
+          -0.07177601382136345,
+          -0.05096379481256008,
+          -0.0015836292877793312,
+          0.029639724642038345,
+          -0.04004146531224251,
+          -0.19987491657957435,
+          0.013487993972375989,
+          -0.5006830608426753,
+          -0.31735726800980046,
+          -0.14065859839320183,
+          -0.03071149787865579,
+          0.006172745022922754,
+          -0.06549607422857662,
+          -0.29205924994312227,
+          0.11487710941582918,
+          0.028559213504195213,
+          -0.05456099472939968
+        ]
+      },
+      "128_to_3969": {
+        "windows": 9,
+        "sources": {
+          "valid.edu_zh.00000.bin": 1,
+          "valid.fw_edu.00000.bin": 1,
+          "valid.wiki_en.00000.bin": 5,
+          "valid.wiki_zh.00000.bin": 2
+        },
+        "shorter": {
+          "tokens": 1152,
+          "ce": 5.49270620115567,
+          "ppl": 242.91369148019575,
+          "top1": 0.1362847222222222,
+          "top5": 0.3090277777777778
+        },
+        "longer": {
+          "tokens": 1152,
+          "ce": 5.580620285311145,
+          "ppl": 265.2360768139056,
+          "top1": 0.1328125,
+          "top5": 0.3133680555555556
+        },
+        "gain": -0.08791408415547469,
+        "win_fraction": 0.3333333333333333,
+        "window_gains": [
+          -0.08837432414293289,
+          -0.1907747918739915,
+          0.011023932369425893,
+          -0.31918411125661805,
+          -0.1543560321442783,
+          -0.03047250397503376,
+          0.006341849337331951,
+          0.025880489498376846,
+          -0.05131126521155238
+        ]
+      },
+      "512_to_1024": {
+        "windows": 37,
+        "sources": {
+          "valid.cosmo.00000.bin": 5,
+          "valid.edu_zh.00000.bin": 9,
+          "valid.fw_edu.00000.bin": 5,
+          "valid.wiki_en.00000.bin": 9,
+          "valid.wiki_zh.00000.bin": 9
+        },
+        "shorter": {
+          "tokens": 4736,
+          "ce": 5.783282618215192,
+          "ppl": 324.8237144901929,
+          "top1": 0.15815033783783783,
+          "top5": 0.30215371621621623
+        },
+        "longer": {
+          "tokens": 4736,
+          "ce": 5.828858132575939,
+          "ppl": 339.97025638942824,
+          "top1": 0.15413851351351351,
+          "top5": 0.30046452702702703
+        },
+        "gain": -0.0455755143607471,
+        "win_fraction": 0.1891891891891892,
+        "window_gains": [
+          -0.030257659498602152,
+          0.018648065626621246,
+          -0.04472842800896615,
+          -0.026663371361792088,
+          -0.07646394346375018,
+          -0.003697425127029419,
+          -0.009928803890943527,
+          -0.0500555878970772,
+          -0.0564272478222847,
+          -0.07739175576716661,
+          -0.006555874831974506,
+          -0.022075858898460865,
+          0.021130328066647053,
+          -0.037913594394922256,
+          0.010500084143131971,
+          -0.003022299613803625,
+          -0.03771600528853014,
+          -0.19645687029697,
+          0.008704485255293548,
+          -0.001132679870352149,
+          -0.21628966302341723,
+          -0.05339422700853902,
+          -0.22421950800344348,
+          -0.06960615444950236,
+          -0.061709947884082794,
+          -0.025253284024074674,
+          -0.012404541368596256,
+          -0.131448528418332,
+          -0.01823802851322398,
+          -0.13317431649193168,
+          -0.006077983416616917,
+          0.0030561757630493958,
+          0.018045379780232906,
+          -0.014732452109456062,
+          0.026839876547455788,
+          -0.11807224019503337,
+          -0.028110145591199398
+        ]
+      },
+      "512_to_2048": {
+        "windows": 18,
+        "sources": {
+          "valid.edu_zh.00000.bin": 6,
+          "valid.fw_edu.00000.bin": 1,
+          "valid.wiki_en.00000.bin": 6,
+          "valid.wiki_zh.00000.bin": 5
+        },
+        "shorter": {
+          "tokens": 2304,
+          "ce": 5.878862783311383,
+          "ppl": 357.40256635067,
+          "top1": 0.15147569444444445,
+          "top5": 0.2947048611111111
+        },
+        "longer": {
+          "tokens": 2304,
+          "ce": 5.937456220179633,
+          "ppl": 378.96968693415124,
+          "top1": 0.1440972222222222,
+          "top5": 0.2960069444444444
+        },
+        "gain": -0.05859343686825014,
+        "win_fraction": 0.2222222222222222,
+        "window_gains": [
+          0.005298984237015247,
+          -0.06518233940005302,
+          -0.020414279773831367,
+          -0.013961952179670334,
+          0.01747682085260749,
+          -0.044465973041951656,
+          -0.19183095335029066,
+          0.00197260151617229,
+          -0.2000674528953823,
+          -0.2418890890548937,
+          -0.06269517913460732,
+          -0.02441636798903346,
+          -0.01427317364141345,
+          -0.03425949091069924,
+          -0.143038498936221,
+          -0.0008695591241121292,
+          0.017197958193719387,
+          -0.03926391899585724
+        ]
+      },
+      "512_to_3969": {
+        "windows": 9,
+        "sources": {
+          "valid.edu_zh.00000.bin": 1,
+          "valid.fw_edu.00000.bin": 1,
+          "valid.wiki_en.00000.bin": 5,
+          "valid.wiki_zh.00000.bin": 2
+        },
+        "shorter": {
+          "tokens": 1152,
+          "ce": 5.5089660761619195,
+          "ppl": 246.8957236823164,
+          "top1": 0.1423611111111111,
+          "top5": 0.3090277777777778
+        },
+        "longer": {
+          "tokens": 1152,
+          "ce": 5.580620285311145,
+          "ppl": 265.2360768139056,
+          "top1": 0.1328125,
+          "top5": 0.3133680555555556
+        },
+        "gain": -0.07165420914922531,
+        "win_fraction": 0.1111111111111111,
+        "window_gains": [
+          -0.08178064972162247,
+          -0.1827308286447078,
+          -0.0004914600867778063,
+          -0.2437159323017113,
+          -0.07639261288568377,
+          -0.02417737408541143,
+          -0.014104069327004254,
+          0.01451923418790102,
+          -0.03601418947800994
+        ]
+      },
+      "1024_to_2048": {
+        "windows": 18,
+        "sources": {
+          "valid.edu_zh.00000.bin": 6,
+          "valid.fw_edu.00000.bin": 1,
+          "valid.wiki_en.00000.bin": 6,
+          "valid.wiki_zh.00000.bin": 5
+        },
+        "shorter": {
+          "tokens": 2304,
+          "ce": 5.935005075628699,
+          "ppl": 378.04191496716714,
+          "top1": 0.1467013888888889,
+          "top5": 0.2951388888888889
+        },
+        "longer": {
+          "tokens": 2304,
+          "ce": 5.937456220179633,
+          "ppl": 378.96968693415124,
+          "top1": 0.1440972222222222,
+          "top5": 0.2960069444444444
+        },
+        "gain": -0.002451144550933451,
+        "win_fraction": 0.3888888888888889,
+        "window_gains": [
+          0.008996409364044666,
+          -0.008755091577768326,
+          -0.013858404941856861,
+          0.008113906718790531,
+          -0.003653507214039564,
+          -0.0065523786470294,
+          0.004625916946679354,
+          0.003105281386524439,
+          0.01622221012803493,
+          -0.017669581051450223,
+          -0.0009852312505245209,
+          0.000836916035041213,
+          -0.0018686322728171945,
+          -0.01602146239747526,
+          -0.009864182444289327,
+          0.0052084242925047874,
+          -0.0008474215865135193,
+          -0.01115377340465784
+        ]
+      },
+      "1024_to_3969": {
+        "windows": 9,
+        "sources": {
+          "valid.edu_zh.00000.bin": 1,
+          "valid.fw_edu.00000.bin": 1,
+          "valid.wiki_en.00000.bin": 5,
+          "valid.wiki_zh.00000.bin": 2
+        },
+        "shorter": {
+          "tokens": 1152,
+          "ce": 5.574262614504227,
+          "ppl": 263.555142227719,
+          "top1": 0.13802083333333334,
+          "top5": 0.3133680555555556
+        },
+        "longer": {
+          "tokens": 1152,
+          "ce": 5.580620285311145,
+          "ppl": 265.2360768139056,
+          "top1": 0.1328125,
+          "top5": 0.3133680555555556
+        },
+        "gain": -0.006357670806917465,
+        "win_fraction": 0.3333333333333333,
+        "window_gains": [
+          -0.02535340189933777,
+          0.01372604165226221,
+          0.0006412197835743427,
+          -0.01949642429826781,
+          -0.01468266500160098,
+          0.0010759099386632442,
+          -0.001699527958407998,
+          -0.0035261455923318863,
+          -0.007904043886810541
+        ]
+      },
+      "2048_to_3969": {
+        "windows": 9,
+        "sources": {
+          "valid.edu_zh.00000.bin": 1,
+          "valid.fw_edu.00000.bin": 1,
+          "valid.wiki_en.00000.bin": 5,
+          "valid.wiki_zh.00000.bin": 2
+        },
+        "shorter": {
+          "tokens": 1152,
+          "ce": 5.577897238590392,
+          "ppl": 264.51480905329953,
+          "top1": 0.1328125,
+          "top5": 0.3133680555555556
+        },
+        "longer": {
+          "tokens": 1152,
+          "ce": 5.580620285311145,
+          "ppl": 265.2360768139056,
+          "top1": 0.1328125,
+          "top5": 0.3133680555555556
+        },
+        "gain": -0.0027230467207522858,
+        "win_fraction": 0.4444444444444444,
+        "window_gains": [
+          -0.016598310321569443,
+          0.009100124705582857,
+          -0.002464061602950096,
+          -0.0018268432468175888,
+          -0.01369743375107646,
+          0.0002389939036220312,
+          0.00016910431440919638,
+          -0.002678724005818367,
+          0.0032497295178472996
+        ]
+      }
+    }
+  }
+}

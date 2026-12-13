@@ -11,11 +11,10 @@ Responsibilities:
   4. Confidence reporting: if max_prob < min_confidence, fall back to
      top-K heuristic (always load the K most common experts)
 
-The ExpertPredictor is stateless — it takes an IntentVector and returns
-an ExpertSet. No weights, no training needed.
+The fallback keeps an exponential moving average of observed requests.
 """
-from dataclasses import dataclass, field
-from typing import List, Optional, Set, TYPE_CHECKING
+from dataclasses import dataclass
+from typing import List, Set, TYPE_CHECKING
 
 import torch
 
@@ -65,9 +64,11 @@ class ExpertPredictor:
         min_confidence: float = 0.15,
         fallback_top_k: int = 2,
     ):
+        if num_experts <= 0 or min(num_moe_layers, vram_capacity, fallback_top_k) < 0:
+            raise ValueError("expected a nonempty expert pool and nonnegative capacities")
         self.num_experts = num_experts
         self.num_moe_layers = num_moe_layers
-        self.vram_capacity = vram_capacity
+        self.vram_capacity = min(vram_capacity, num_experts)
         self.threshold = threshold
         self.min_confidence = min_confidence
         self.fallback_top_k = fallback_top_k
@@ -84,11 +85,18 @@ class ExpertPredictor:
           2. If confident: threshold + budget cap
           3. If not confident: fallback to global frequency heuristic
         """
-        from chronos.router.intent_classifier import IntentVector
-
         global_p = intent.global_probs  # [E]
+        if tuple(global_p.shape) != (self.num_experts,) or any(
+                p.shape != global_p.shape for p in intent.per_layer_probs):
+            raise ValueError("expert scores do not match the configured pool")
         confidence = float(global_p.max().item())
-        fallback = confidence < self.min_confidence
+        eligible = set()
+        if confidence >= self.min_confidence:
+            for scores in intent.per_layer_probs:
+                eligible.update((scores >= self.threshold).nonzero().flatten().tolist())
+        # The best score can lie between min_confidence and threshold.
+        # A completely empty proposal should still use the frequency prior.
+        fallback = not eligible
 
         if fallback:
             # Heuristic: always load the historically most-activated experts
@@ -97,34 +105,15 @@ class ExpertPredictor:
             ).indices.tolist()
             expert_ids = set(top_ids)
         else:
-            # Per-layer selection
-            selected_per_layer = []
-            all_ids: Set[int] = set()
-            for layer_p in intent.per_layer_probs:
-                above = (layer_p >= self.threshold).nonzero().flatten().tolist()
-                selected_per_layer.append(set(above))
-                all_ids.update(above)
+            scores = global_p.tolist()
+            ranked = sorted(eligible, key=lambda i: (-scores[i], i))
+            expert_ids = set(ranked[:self.vram_capacity])
 
-            # Enforce budget: keep highest-prob experts if over capacity
-            if len(all_ids) > self.vram_capacity:
-                top_ids = global_p.topk(self.vram_capacity).indices.tolist()
-                all_ids = set(top_ids)
-
-            expert_ids = all_ids
-
-        # Build per-layer boolean masks
-        per_layer_masks = []
-        for li in range(self.num_moe_layers):
-            mask = torch.zeros(self.num_experts, dtype=torch.bool)
-            layer_p = intent.per_layer_probs[li] if li < len(intent.per_layer_probs) else global_p
-            if fallback:
-                for eid in expert_ids:
-                    mask[eid] = True
-            else:
-                for eid in expert_ids:
-                    if layer_p[eid] >= self.threshold or eid in expert_ids:
-                        mask[eid] = True
-            per_layer_masks.append(mask)
+        # A flat expert page covers every physical layer. The scheduler
+        # checks actual residency after loading, including layer-aware stores.
+        mask = torch.zeros(self.num_experts, dtype=torch.bool)
+        mask[sorted(expert_ids)] = True
+        per_layer_masks = [mask.clone() for _ in range(self.num_moe_layers)]
 
         return ExpertSet(
             expert_ids=expert_ids,
@@ -144,8 +133,9 @@ class ExpertPredictor:
         for eid in actual_expert_ids:
             if 0 <= eid < self.num_experts:
                 observed[eid] += 1
-        if observed.sum() > 0:
-            observed = observed / observed.sum()
+        if not observed.any():
+            return
+        observed = observed / observed.sum()
         self._frequency = (1 - alpha) * self._frequency + alpha * observed
 
     def avail_masks_float(self, expert_set: ExpertSet, device=None) -> List[torch.Tensor]:

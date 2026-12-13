@@ -65,6 +65,16 @@ def kv_read(entry, dtype) -> mx.array:
     return entry.dequantize(dtype) if isinstance(entry, QuantizedKVMLX) else entry
 
 
+def kv_tail(entry, keep: int | None):
+    """Materialize the retained rows without keeping the entire prefill buffer alive."""
+    if keep is None or entry.shape[1] <= keep:
+        return entry
+    if isinstance(entry, QuantizedKVMLX):
+        return QuantizedKVMLX(kv_tail(entry.data, keep), kv_tail(entry.scale, keep),
+                              entry.group_size, entry.dtype)
+    return mx.array(entry[:, -keep:])
+
+
 def entry_nbytes(entry) -> int:
     total = 0
     for item in entry or ():

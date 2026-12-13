@@ -51,6 +51,7 @@ class ChronosMLXInferenceEngine:
         self._prefetch_thread.start()
         self.last_stats: dict = {}
         self._last_predicted: set[int] = set()
+        self._decode_seen = None
         self._stats_lock = threading.Lock()
         self._runtime_stats = self._new_runtime_stats()
 
@@ -63,6 +64,9 @@ class ChronosMLXInferenceEngine:
             "resident_ram_hits": 0,
             "selection_hits": 0,
             "selection_misses": 0,
+            "decode_first_hits": 0,
+            "decode_first_total": 0,
+            "decode_first_predicted": 0,
             "prediction_hits": 0,
             "prediction_total": 0,
             "prefetch_queue_drops": 0,
@@ -84,6 +88,19 @@ class ChronosMLXInferenceEngine:
         self.store.replace_live_experts_with_placeholders()
         self.store.warm_up(warm_expert_ids)
 
+    def _count_choice(self, eid, hit):
+        """Called under the stats lock. Count a page once per ordinary decode token too."""
+        stats = self._runtime_stats
+        stats["selection_hits" if hit else "selection_misses"] += 1
+        stats["prediction_total"] += 1
+        predicted = eid in self._last_predicted
+        stats["prediction_hits"] += int(hit and predicted)
+        if self._decode_seen is not None and eid not in self._decode_seen:
+            self._decode_seen.add(eid)
+            stats["decode_first_total"] += 1
+            stats["decode_first_hits"] += int(hit)
+            stats["decode_first_predicted"] += int(predicted)
+
     def _install_runtime_hooks(self):
         def loader(eid: int) -> bool:
             eid = int(eid)
@@ -94,10 +111,7 @@ class ChronosMLXInferenceEngine:
                     and self.store._layer_states_complete(self.store._warm.get(eid))
                 )
             with self._stats_lock:
-                if was_hot or was_warm:
-                    self._runtime_stats["selection_hits"] += 1
-                else:
-                    self._runtime_stats["selection_misses"] += 1
+                self._count_choice(eid, was_hot or was_warm)
             t0 = time.monotonic()
             if not was_hot and not was_warm:
                 with self._stats_lock:
@@ -117,9 +131,6 @@ class ChronosMLXInferenceEngine:
                         self._runtime_stats["resident_ram_hits"] += 1
                 else:
                     self._runtime_stats["resident_misses"] += 1
-                self._runtime_stats["prediction_total"] += 1
-                if (was_hot or was_warm) and eid in self._last_predicted:
-                    self._runtime_stats["prediction_hits"] += 1
             return ok
 
         def touch(eid: int) -> None:
@@ -129,11 +140,8 @@ class ChronosMLXInferenceEngine:
                     if self.store._expert_live_all_layers(eid):
                         self.store._hot_lru.move_to_end(eid)
                         with self._stats_lock:
-                            self._runtime_stats["selection_hits"] += 1
+                            self._count_choice(eid, True)
                             self._runtime_stats["resident_vram_hits"] += 1
-                            self._runtime_stats["prediction_total"] += 1
-                            if eid in self._last_predicted:
-                                self._runtime_stats["prediction_hits"] += 1
                     else:
                         self.store._hot_lru.pop(eid, None)
 
@@ -142,7 +150,10 @@ class ChronosMLXInferenceEngine:
             if isinstance(moe, ChronosMLXMOE):
                 moe.runtime_miss_policy = "sync_on_demand"
                 moe.runtime_on_demand_loader = loader
+                moe.runtime_page_limit = max(1, int(self.store._capacity))
+                moe.runtime_peak_batch = 0
                 moe.runtime_touch_expert = touch
+                object.__setattr__(moe, "runtime_expert_lock", self.store._lock)
 
     def _attach_planner(self, planner) -> None:
         """Report every lazy-expert run to ``planner`` and let it rank evictions.
@@ -204,7 +215,10 @@ class ChronosMLXInferenceEngine:
             if isinstance(moe, ChronosMLXMOE):
                 moe.runtime_miss_policy = "sync_on_demand"
                 moe.runtime_on_demand_loader = None
+                moe.runtime_page_limit = None
+                moe.runtime_peak_batch = 0
                 moe.runtime_touch_expert = None
+                object.__setattr__(moe, "runtime_expert_lock", None)
 
     # ── Prefetch background thread ────────────────────────────────
 
@@ -214,8 +228,16 @@ class ChronosMLXInferenceEngine:
                 expert_ids: List[int] = self._prefetch_q.get(timeout=0.05)
             except queue.Empty:
                 continue
-            self.store.prefetch_to_ram(expert_ids)
-            self._prefetch_q.task_done()
+            try:
+                self.store.prefetch_to_ram(expert_ids)
+            except Exception as exc:
+                # Keep the worker available. A real selection will retry the
+                # page synchronously and propagate an unrecoverable read error.
+                with self._stats_lock:
+                    self._runtime_stats["prefetch_errors"] = self._runtime_stats.get("prefetch_errors", 0) + 1
+                    self._runtime_stats["last_prefetch_error"] = str(exc)
+            finally:
+                self._prefetch_q.task_done()
 
     def _schedule_prefetch(self, expert_ids: List[int]):
         if not expert_ids:
@@ -234,7 +256,7 @@ class ChronosMLXInferenceEngine:
     ) -> None:
         if not prefetch_ids or self.store.storage_format == "full_dram":
             return
-        promote_ids = list(dict.fromkeys(int(eid) for eid in (promote_ids or prefetch_ids)))
+        promote_ids = list(dict.fromkeys(int(eid) for eid in (prefetch_ids if promote_ids is None else promote_ids)))
         pending = []
         for eid in dict.fromkeys(int(eid) for eid in prefetch_ids):
             with self.store._lock:
@@ -283,6 +305,26 @@ class ChronosMLXInferenceEngine:
         values = self._virtual_route_weights(last_only=True)
         return [i for i, _v in sorted(((i, v) for i, v in enumerate(values) if v > 0), key=lambda t: (-t[1], t[0]))]
 
+    def _routed_expert_ids(self) -> set[int]:
+        """All requests made by this forward, including the full prompt.
+
+        The optional prefill scheduler learns from dispatches, not generated
+        vocabulary IDs. Reduce on the device before copying the small mask.
+        """
+        selected = [ids.reshape(-1) for layer in self.model.layers
+                    for ids in getattr(getattr(layer, "mlp", None), "iteration_topk_indices", ())]
+        if not selected:
+            return set()
+        ids = mx.concatenate(selected)
+        counts = mx.zeros((self.config.num_experts,), mx.int32).at[ids].add(mx.ones(ids.shape, mx.int32))
+        return {i for i, count in enumerate(counts.tolist()) if count}
+
+    @staticmethod
+    def _prepare_scheduler(scheduler, input_ids):
+        import torch
+        scheduler.prepare(torch.tensor(input_ids.tolist(), dtype=torch.long), device="cpu")
+        scheduler.wait()
+
     def _virtual_route_weights(self, last_only: bool = True) -> List[float]:
         """Per-expert top-k routing weight summed over every dispatch of the last forward.
 
@@ -293,20 +335,33 @@ class ChronosMLXInferenceEngine:
         from chronos.mlx.moe import ChronosMLXMOE
         e = int(self.config.num_experts)
         k = max(1, min(int(self.config.num_experts_per_tok), e))
-        rows, positions = [], 1
+        rows, selections, positions = [], [], 1
         for layer in self.model.layers:
             moe = getattr(layer, "mlp", None)
             if isinstance(moe, ChronosMLXMOE):
-                for p in (moe.iteration_router_probs or ()):
+                for iteration, p in enumerate(moe.iteration_router_probs or ()):
                     if not last_only:
                         positions = max(positions, int(p.shape[1]))
-                    rows.append((p[:, -1, :] if last_only else p).reshape(-1, e))
+                    row = (p[:, -1, :] if last_only else p).reshape(-1, e)
+                    rows.append(row)
+                    if iteration < len(moe.iteration_topk_indices):
+                        chosen = moe.iteration_topk_indices[iteration]
+                        chosen = chosen[:, -1, :] if last_only else chosen
+                        selections.append(chosen.reshape(-1, chosen.shape[-1]))
+                    else:
+                        selections.append(mx.argpartition(-row, kth=k - 1, axis=-1)[:, :k])
         if not rows:
             return [0.0] * e
-        probs = mx.concatenate(rows, axis=0).astype(mx.float32)
-        ids = mx.argpartition(-probs, kth=k - 1, axis=-1)[:, :k]
-        weights = mx.take_along_axis(probs, ids, axis=-1)
-        scores = ((ids[..., None] == mx.arange(e)).astype(mx.float32) * weights[..., None]).sum(axis=(0, 1))
+        # Reuse exactly the chosen ids. Later dispatches may re-score the
+        # first set or use fewer experts than the configured initial k.
+        ids = mx.concatenate([idx.reshape(-1) for idx in selections])
+        masses = []
+        for row, idx in zip(rows, selections):
+            weights = mx.take_along_axis(row.astype(mx.float32), idx, axis=-1)
+            if getattr(self.config, "norm_topk_prob", True):
+                weights = weights / (weights.sum(axis=-1, keepdims=True) + 1e-20)
+            masses.append(weights.reshape(-1))
+        scores = mx.zeros((e,), mx.float32).at[ids].add(mx.concatenate(masses))
         values = [float(v) / positions for v in scores.tolist()]
         with self._stats_lock:
             self._runtime_stats["virtual_dispatches"] = self._runtime_stats.get("virtual_dispatches", 0) + len(rows)
@@ -350,7 +405,7 @@ class ChronosMLXInferenceEngine:
         top_k: int = 0,
         seed: Optional[int] = None,
         eos_token_id=None,
-        residency: str = "window",     # lazy experts: "window" (LRU + protected window) | "planned"
+        residency: str = "window",     # lazy experts: "window" | "planned" | "forecast"
         residency_decay: float = 0.7,
         decode_wait_s: float = 0.012,  # planned: wait for prefetched pages before a decode step
         verify_wait_s: float = 0.02,   # planned + speculative: wait before the verify forward
@@ -382,8 +437,9 @@ class ChronosMLXInferenceEngine:
         every token already in the prompt or output; speculative decoding
         needs 1.0 because the penalty changes the target distribution.
         """
-        if residency not in ("window", "planned"):
-            raise ValueError("residency must be 'window' or 'planned'")
+        from chronos.lazy_experts import RESIDENCY_MODES
+        if residency not in RESIDENCY_MODES:
+            raise ValueError(f"residency must be one of {RESIDENCY_MODES}")
         if not 0.0 <= float(residency_decay) < 1.0:
             raise ValueError("residency_decay must be in [0, 1)")
         if float(decode_wait_s) < 0 or float(verify_wait_s) < 0:
@@ -397,8 +453,9 @@ class ChronosMLXInferenceEngine:
             yield from self._generate_speculative(
                 input_ids, max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p, top_k=top_k,
                 draft_depth=draft_depth, gamma=gamma, gamma_max=gamma_max, adaptive_gamma=adaptive_gamma,
-                seed=seed, eos_token_id=eos_token_id, residency=residency, residency_decay=residency_decay,
-                verify_wait_s=verify_wait_s)
+                seed=seed, eos_token_id=eos_token_id, residency="planned" if residency == "forecast" else residency,
+                residency_decay=residency_decay,
+                verify_wait_s=verify_wait_s, scheduler=scheduler)
             return
         penalty = float(repetition_penalty)
         seen = None
@@ -415,6 +472,7 @@ class ChronosMLXInferenceEngine:
         t0 = time.monotonic()
         setup_mem = self._memory_snapshot()
         self._last_predicted = set()
+        self._decode_seen = None
         self._last_current = []
         with self._stats_lock:
             all_resident_fast_path = self._all_resident_fast_path_enabled()
@@ -425,18 +483,16 @@ class ChronosMLXInferenceEngine:
         else:
             self._install_runtime_hooks()
         planner = None
-        if not all_resident_fast_path and scheduler is None and residency == "planned":
-            from chronos.residency_planner import NextUsePlanner
-            planner = NextUsePlanner(int(self.config.num_experts), decay=float(residency_decay))
+        if not all_resident_fast_path and scheduler is None and residency in {"planned", "forecast"}:
+            from chronos.residency_planner import ForecastPlanner, NextUsePlanner
+            planner_cls = ForecastPlanner if residency == "forecast" else NextUsePlanner
+            planner = planner_cls(int(self.config.num_experts), decay=float(residency_decay))
             self._attach_planner(planner)
         hot_cap = int(getattr(self.store, "_capacity", 1) or 1)
         # ── Prefill phase: front-load expert IO ───────────────────────────
         if scheduler is not None and not all_resident_fast_path:
-            import torch, numpy as np
-            ids_np = np.array(input_ids.tolist(), dtype=np.int64)
-            ids_pt = torch.from_numpy(ids_np)
-            scheduler.prepare(ids_pt, device="cpu")
-            scheduler.wait()
+            self.store.set_protected_experts([])
+            self._prepare_scheduler(scheduler, input_ids)
 
         # Prefill forward
         prefill_t0 = time.monotonic()
@@ -446,7 +502,7 @@ class ChronosMLXInferenceEngine:
             prefill_masks = self._build_avail_masks(None)
         if planner is not None:
             planner.begin_forward("multi")
-        logits, lookahead_probs, cache = self.model(input_ids, available_expert_masks=prefill_masks)
+        logits, lookahead_probs, cache = self.model(input_ids, available_expert_masks=prefill_masks, logits_to_keep=1)
         mx.eval(logits)
         if planner is not None:
             planner.end_forward()
@@ -456,10 +512,10 @@ class ChronosMLXInferenceEngine:
 
         # Sample from prefill
         next_token = self._sample(penalised(logits[:, -1, :]), temperature, top_p)
-        activated_ids: List[int] = []
+        activated_ids = self._routed_expert_ids() if scheduler is not None else set()
         tokens = 1
         if planner is not None:
-            if lookahead_probs is not None:
+            if lookahead_probs is not None and residency != "forecast":
                 planner.hint(self._predict_future_experts(lookahead_probs, capacity=hot_cap, max_steps=1))
         elif not all_resident_fast_path and scheduler is None and lookahead_probs is not None:
             future_ids = self._predict_future_experts(
@@ -487,8 +543,20 @@ class ChronosMLXInferenceEngine:
                 avail_masks = self._build_avail_masks(next_token)
             elif planner is not None:
                 planner.begin_forward("single")
+                if residency == "forecast" and lookahead_probs is not None:
+                    # Only the sampled id and the PREVIOUS step's future head
+                    # are available before this forward. Never consult its gates.
+                    heads = None
+                    if lookahead_probs.shape[2] > 1:
+                        heads = lookahead_probs[:, -1, 1, ...].reshape(-1, self.config.num_experts)
+                    if getattr(self.config, "lambda_lookahead_current", 0):
+                        token = self.model.embed_tokens(next_token.reshape(-1, 1))
+                        now = self.model.lookahead_router.current(token).reshape(-1, self.config.num_experts)
+                        heads = now if heads is None else .75 * now + .25 * heads
+                    if heads is not None:
+                        planner.forecast(heads.astype(mx.float32).tolist(), start_layer=self.config.prelude_layers)
                 self._planned_prefetch(planner, float(decode_wait_s))
-                self._last_predicted = set(planner.upcoming())
+                self._last_predicted = set(planner.upcoming(hot_cap))
                 avail_masks = self._build_avail_masks(next_token)
             else:
                 # LookaheadRouter-driven prefetch
@@ -508,15 +576,19 @@ class ChronosMLXInferenceEngine:
                 avail_masks = self._build_avail_masks(next_token)
 
             token_in = next_token.reshape(1, 1)
-            logits, lookahead_probs, cache = self.model(
-                token_in,
-                cache=cache,
-                available_expert_masks=avail_masks,
-            )
+            self._decode_seen = None if all_resident_fast_path else set()
+            try:
+                logits, lookahead_probs, cache = self.model(
+                    token_in,
+                    cache=cache,
+                    available_expert_masks=avail_masks,
+                )
+            finally:
+                self._decode_seen = None
             mx.eval(logits)
             if planner is not None:
                 planner.end_forward()
-                if lookahead_probs is not None:
+                if lookahead_probs is not None and residency != "forecast":
                     planner.hint(self._predict_future_experts(lookahead_probs, capacity=hot_cap, max_steps=1))
             if not all_resident_fast_path:
                 self._last_current = self._current_virtual_ids()
@@ -526,7 +598,8 @@ class ChronosMLXInferenceEngine:
             tok_id = int(next_token.item())
             if seen is not None:
                 seen[tok_id] = True
-            activated_ids.append(tok_id)
+            if scheduler is not None:
+                activated_ids.update(self._routed_expert_ids())
             tokens += 1
             yield tok_id
             if tok_id in eos:
@@ -534,7 +607,7 @@ class ChronosMLXInferenceEngine:
 
         # Update frequency heuristic after generation
         if scheduler is not None:
-            scheduler.record_activation(list(set(activated_ids)))
+            scheduler.record_activation(sorted(activated_ids))
         end = time.monotonic()
         end_mem = self._memory_snapshot()
         self.last_stats = {
@@ -544,7 +617,7 @@ class ChronosMLXInferenceEngine:
             "prefill_time_s": round(prefill_t1 - prefill_t0, 3),
             "decode_time_s": round(max(0.0, end - prefill_t1), 3),
             "residency": {"mode": "full" if all_resident_fast_path else (
-                              "planned" if planner is not None else "window"),
+                              residency if planner is not None else "window"),
                           **({"planner": dict(planner.stats)} if planner is not None else {})},
             **self._memory_fields(setup_mem, "after_setup"),
             **self._memory_fields(prefill_mem, "after_prefill"),
@@ -556,7 +629,7 @@ class ChronosMLXInferenceEngine:
 
     def _generate_speculative(self, input_ids, *, max_new_tokens, temperature, top_p, top_k, draft_depth, gamma,
                               gamma_max, adaptive_gamma, seed, eos_token_id, residency="window",
-                              residency_decay=0.7, verify_wait_s=0.02) -> Iterator[int]:
+                              residency_decay=0.7, verify_wait_s=0.02, scheduler=None) -> Iterator[int]:
         """Self-speculative decoding with the same residency work as plain decoding.
 
         Every forward (draft or verify) runs with the current availability
@@ -590,6 +663,10 @@ class ChronosMLXInferenceEngine:
         warm_cap = int(getattr(self.store, "_warm_capacity", self.config.num_experts) or self.config.num_experts)
         hot_cap = int(getattr(self.store, "_capacity", 1) or 1)
         timing = {"first": None}
+        activated_ids = set()
+        if scheduler is not None and not fast:
+            self.store.set_protected_experts([])
+            self._prepare_scheduler(scheduler, input_ids)
 
         planner = None
         if not fast and residency == "planned":
@@ -614,8 +691,10 @@ class ChronosMLXInferenceEngine:
                     queue_stats["verify_ready"] += sum(1 for eid in upcoming if eid in hot)
             masks = None if fast else self._build_avail_masks(None)
             logits, lookahead, new_cache = self.model(ids, cache=cache, available_expert_masks=masks,
-                                                      recurrent_depth=depth)
+                                                      recurrent_depth=depth, logits_to_keep=1 if cache is None else 0)
             mx.eval(logits)
+            if scheduler is not None:
+                activated_ids.update(self._routed_expert_ids())
             if planner is not None:
                 planner.end_forward(verify=verify)
                 if lookahead is not None:
@@ -651,6 +730,8 @@ class ChronosMLXInferenceEngine:
                 if timing["first"] is None:
                     timing["first"] = time.monotonic()
                 yield int(tok)
+            if scheduler is not None:
+                scheduler.record_activation(sorted(activated_ids))
         finally:
             end = time.monotonic()
             first = timing["first"] or end
@@ -743,9 +824,16 @@ class ChronosMLXInferenceEngine:
             "resident_hit_rate": round(resident_hit_rate, 4),
             "cache_hit_rate": round(resident_hit_rate, 4),
             "cache_hits": int(stats.get("selection_hits", 0)),
+            "peak_dispatch_pages": max((getattr(layer.mlp, "runtime_peak_batch", 0)
+                                        for layer in self.model.layers), default=0),
             "cache_misses": int(stats.get("selection_misses", 0)),
             "expert_selection_hits": int(stats.get("selection_hits", 0)),
             "expert_selection_misses": int(stats.get("selection_misses", 0)),
+            "decode_first_hits": int(stats.get("decode_first_hits", 0)),
+            "decode_first_total": int(stats.get("decode_first_total", 0)),
+            "decode_first_predicted": int(stats.get("decode_first_predicted", 0)),
+            "decode_first_hit_rate": (round(stats["decode_first_hits"] / stats["decode_first_total"], 4)
+                                      if stats.get("decode_first_total") else None),
             "prediction_hit_rate": round(float(stats.get("prediction_hits", 0)) / max(pred_total, 1), 4),
             "prediction_hits": int(stats.get("prediction_hits", 0)),
             "prediction_total": pred_total,
@@ -756,6 +844,8 @@ class ChronosMLXInferenceEngine:
             "resident_vram_hits": int(stats.get("resident_vram_hits", 0)),
             "resident_ram_hits": int(stats.get("resident_ram_hits", 0)),
             "prefetch_queue_drops": int(stats.get("prefetch_queue_drops", 0)),
+            "prefetch_errors": int(stats.get("prefetch_errors", 0)),
+            "last_prefetch_error": stats.get("last_prefetch_error"),
             "prefetch_wait_time_s": round(float(stats.get("prefetch_wait_time_s", 0.0)), 4),
             "sync_ssd_loads": int(stats.get("sync_ssd_loads", 0)),
             "on_demand_loads": int(stats.get("resident_misses", 0)),

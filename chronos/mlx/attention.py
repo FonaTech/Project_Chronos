@@ -20,8 +20,21 @@ import mlx.nn as nn
 
 from chronos.mlx.checkpointing import Dropout as TapeDropout   # replayed under recomputation
 
-from chronos.mlx.kv_quant import kv_read, kv_store
+from chronos.mlx.kv_quant import kv_read, kv_store, kv_tail
 from chronos.mlx.blockwise_attention import blockwise_attention, blockwise_mla_attention, use_blockwise
+
+
+def _share_kv(k, v, training):
+    """Join all uses of a projection in FP32 during backpropagation.
+
+    Each attention call, including the first one, needs a separate cast.
+    Only the temporary training view carries FP32. The persistent cache
+    is built independently, with the configured storage precision.
+    """
+    if not training or k.dtype not in (mx.bfloat16, mx.float16):
+        return k, v, (k, v)
+    sk, sv = k.astype(mx.float32), v.astype(mx.float32)
+    return sk.astype(k.dtype), sv.astype(v.dtype), (sk, sv)
 
 
 def _rope_freqs(
@@ -267,8 +280,8 @@ class MLAAttentionMLX(_RopeCacheMixin, nn.Module):
         share_projected=False,
     ):
         """``kv_override``/``return_shared_kv``: v3 shared_first contract
-        (see the PyTorch MLAAttention docstring).  The shared view is always
-        ``(c_kv_full, k_rope_full)`` in the compute dtype."""
+        (see the PyTorch MLAAttention docstring).  A temporary view may
+        append projected K and V to the latent and rotated keys."""
         B, S, H = x.shape
         dtype = x.dtype
 
@@ -324,12 +337,15 @@ class MLAAttentionMLX(_RopeCacheMixin, nn.Module):
             else:
                 if kv_override is not None and len(kv_override) == 4:
                     k, v = kv_override[2:]
+                    if self.training:
+                        k, v = k.astype(q.dtype), v.astype(q.dtype)
                 else:
                     k_nope = self.k_nope_proj(c_kv_full).reshape(B, T_full, self.n_kv_heads, self.nope_dim)
                     k = mx.concatenate([k_nope, k_rope], axis=-1).transpose(0, 2, 1, 3)
                     v = self.v_proj(c_kv_full).reshape(B, T_full, self.n_kv_heads, self.head_dim)
                 if return_shared_kv and share_projected:
-                    shared_kv = (c_kv_full, k_rope, k, v)
+                    k, v, projected = _share_kv(k, v, self.training)
+                    shared_kv = (c_kv_full, k_rope, *projected)
                 if blk:
                     out = blockwise_attention(q, k, v.transpose(0, 2, 1, 3), scale=scale, window=None, block=blk,
                          segments=segments, past=T_full - S)
@@ -408,6 +424,8 @@ class SlidingWindowAttentionMLX(_RopeCacheMixin, nn.Module):
         q = self.q_norm(self.q_proj(x).reshape(B, S, self.n_heads, self.head_dim))
         if kv_override is not None:
             k, v, end = kv_override
+            if self.training:
+                k, v = k.astype(q.dtype), v.astype(q.dtype)
             past_len = int(end) - S
             cached_len = k.shape[1] - S
             self._ensure_rope_cache(past_len + S)
@@ -430,6 +448,9 @@ class SlidingWindowAttentionMLX(_RopeCacheMixin, nn.Module):
 
         T_full = k.shape[1]
 
+        if return_shared_kv:
+            k, v, projected = _share_kv(k, v, self.training)
+
         # All queries need their OWN causal window. Truncating keys before
         # attention leaks future tokens into early queries during long prefill.
         scale = 1.0 / math.sqrt(self.head_dim)
@@ -451,10 +472,9 @@ class SlidingWindowAttentionMLX(_RopeCacheMixin, nn.Module):
             # Quantize only the new tokens (each token once), then evict.
             qk = kv_store(k_new, cache[0] if cache is not None else None, self.kv_group)
             qv = kv_store(v_new, cache[1] if cache is not None else None, self.kv_group)
-            start = 0 if keep is None else max(0, qk.shape[1] - keep)
-            new_cache = (qk[:, start:], qv[:, start:], past_len + S)
+            new_cache = (kv_tail(qk, keep), kv_tail(qv, keep), past_len + S)
         else:
-            new_cache = (k, v, past_len + S) if keep is None else (k[:, -keep:], v[:, -keep:], past_len + S)
+            new_cache = (kv_tail(k, keep), kv_tail(v, keep), past_len + S)
         if return_shared_kv:
-            return self.resid_dropout(self.o_proj(out)), new_cache, (k, v, past_len + S)
+            return self.resid_dropout(self.o_proj(out)), new_cache, (*projected, past_len + S)
         return self.resid_dropout(self.o_proj(out)), new_cache
