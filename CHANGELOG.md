@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.3.7] — 2026-12-13 (stable)
+
+Chronos 0.3.7 improves recurrent gradient accumulation, exact expert loading and optimizer-state paging. The [illustrated guide](https://github.com/FonaTech/Project_Chronos/blob/v0.3.7/docs/assets/arch/captions.md) follows computation and weight transfers across nine plates, including new diagrams of latent attention and shared gradients.
+
+### Training
+
+- PyTorch and MLX accumulate repeated embedding and shared attention gradients in FP32. Recomputed blocks recover the original routing selections and first-pass attention state.
+- The MLX chunked language-model loss retains small normalization terms at large logit offsets. Recurrent interpolation and adaptive state mixing use FP32 by default for new configurations.
+- Explicit token and pair counts weight uneven microbatches. Data windows include the last valid next-token pair. Supervision, distillation targets and resume state have regression tests.
+- Optional lookup scaling, a separate embedding update multiplier, current-token supervision and a page-budget loss support controlled training recipes. Existing checkpoint sidecars retain legacy recurrent arithmetic when the new field is absent.
+
+### Memory and storage
+
+- MLX can page expert AdamW master weights and moments to disk. Compute weights and gradients remain resident. Paging increases host writes.
+- The lazy reader reserves space for the requested page, limits neighbor evaluation and coalesces overlapping reads. Counters distinguish first-use hits from recurrent revisits.
+- The optional MLX forecast planner combines recent use, a prior prediction and the sampled token. Exact demand loading remains available after a missed forecast.
+
+### Evidence
+
+At the same parameter and token counts, the 15M full-loop model reached development perplexity 361.91 against 394.21 for an independently trained one-pass control. These single-seed measurements use different compute budgets. [English report](https://github.com/FonaTech/Project_Chronos/blob/v0.3.7/reports/recurrent_training_20261213/README.md) · [中文报告](https://github.com/FonaTech/Project_Chronos/blob/v0.3.7/reports/recurrent_training_20261213/README_zh.md) · [Changes since v0.3.6](https://github.com/FonaTech/Project_Chronos/compare/v0.3.6...v0.3.7)
+
 ## [0.3.6] — 2026-11-30 (stable)
 
 Chronos 0.3.6 fixes two ways a training run could lose supervision. Long chat prompts could leave no assistant tokens in the training window. MLX could report the expected forward loss while computing incorrect gradients for packed documents during activation recomputation.

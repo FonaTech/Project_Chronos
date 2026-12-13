@@ -2,11 +2,11 @@
 
 The lazy runtime keeps routed-expert weights outside the live model until they are needed. Its central contract is simple: an unloaded placeholder must never execute. The runtime either materializes the selected expert or applies an explicitly approximate fallback policy.
 
-The source contains two implementations with different loading granularity. Torch can select layer/expert tensors before materialization. MLX currently materializes a cluster file before retaining a bounded set of warm experts. A bounded retained cache therefore does not imply the same transient memory peak on both backends.
+Both readers limit the pages they materialize. Torch filters tensor keys before reading them. MLX first builds lazy array handles, then evaluates the requested expert and only as many uncached neighbors as free slots permit. Retained payload and process peak memory have different scopes.
 
 ![Code-generated expert storage and runtime paths](assets/lazy_tiers.png)
 
-*Figure 1. Expert storage, prediction and execution paths. The host-to-device path applies to Torch/CUDA. MLX uses evaluated arrays in unified memory. The cluster-file format is shared, but the current readers have different materialization granularity. SSD, solid-state drive; RAM, random-access memory; H2D, host-to-device; MLX, Apple's array framework.*
+*Figure 1. Page layout and cold misses. **a** One expert identifier (ID) can index slices across physical layers. **b** Apple MLX lets a demand request join a pending prefetch. **c** The synchronous PyTorch policy waits for weights. Its asynchronous policy can queue the request and use shared fallback for the current token.*
 
 ## 1. What is a page?
 
@@ -120,9 +120,9 @@ The OS may still fault or read storage blocks beyond an individual tensor. A sof
 
 ### MLX: evaluate in the loading thread
 
-`mx.load(..., format="safetensors")` creates arrays for the cluster. The current reader collects and evaluates its layer states before admission to the warm cache. `mx.eval()` is important here: the loaded arrays must be materialized in the creating thread's stream before another thread consumes them. It is not documented as an asynchronous `pread` completion notification. [Loading and materialization](../chronos/mlx/expert_store.py#L45), [cluster read](../chronos/mlx/expert_store.py#L290)
+`mx.load(..., format="safetensors")` returns lazy arrays. The worker selects the requested identifier first and reserves its slot. It evaluates the chosen arrays on the creating thread before signaling waiters. [Cluster selection and evaluation](../chronos/mlx/expert_store.py#L298)
 
-MLX's hot and warm tiers are residency bookkeeping over unified memory. Promotion installs or materializes the arrays; it does not issue a CUDA H2D copy. A cluster larger than the warm capacity can still produce a transient materialization peak before eviction. [MLX promotion](../chronos/mlx/expert_store.py#L525)
+The hot and warm tiers refer to arrays in unified memory. Promotion needs no host-to-device transfer. A concurrent demand for the same identifier waits for the in-flight load and rechecks the warm set. An error releases the waiters. Buffers, mapped files and the operating system cache can increase total memory beyond page payload. [Demand and prefetch](../chronos/mlx/expert_store.py#L352)
 
 ## 5. CUDA transfer ordering
 

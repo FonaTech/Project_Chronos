@@ -4,7 +4,7 @@ Chronos is a decoder-only transformer with recurrent-depth execution and optiona
 
 ![Chronos configurable forward stack](assets/architecture_stack.png)
 
-*Figure O1. The input lookup, physical stack and output vocabulary projection. The supported block cards combine attention and MLP families. Their order is not a fixed sequence of four special layer types. MLA, multi-head latent attention; SWA, sliding-window attention; MLP, multilayer perceptron.*
+*Figure O1. A two-group recurrent prefix. **a** Later passes revisit a local and a global layer before adaptive computation time (ACT) mixing. **b** Sliding-window attention (SWA) retains a bounded tail. Multi-head latent attention (MLA) stores a compressed history. A new query (Q) reads keys (K) and values (V). **c** The mixture of experts (MoE) requests weights from a solid-state drive (SSD) into dynamic random-access memory (DRAM).*
 
 ## 1. Computation: reuse parameters, track state
 
@@ -45,9 +45,9 @@ when shared experts exist. A router scores experts; it does not supply the exper
 
 ![Dispatch and future expert prediction](assets/router_lookahead.png)
 
-*Figure O2. Current expert dispatch and future expert-demand prediction. Lookahead predicts token horizons from a backbone observation state. Its requests affect weight residency, not the current activation sum. MoE, mixture of experts; FP32, 32-bit floating point.*
+*Figure O2. Dispatch and the causal forecast. **a** A gate supplies weights to a mixture of experts (MoE). The shared mean receives the hidden state independently. **b** Before the next forward pass, Apple MLX can use the sampled identifier (ID), a prior forecast and access history to request pages.*
 
-Locality training shapes routing over a fixed expert-ID partition. The mutual-information objective encourages concentration within a stream and diversity across streams. Offline coactivation-graph clustering is a separate optional way to construct a storage partition.
+The default locality objective penalizes mass outside a per-stream cluster budget and rewards a balanced marginal. The alternative mutual-information objective also rewards concentration within each stream. Offline graph clustering uses coactivation traces to pack storage files.
 
 ```mermaid
 flowchart LR
@@ -98,4 +98,3 @@ The theory chapters explain sufficient conditions and resource scaling. The meas
 | What do existing records establish, and what remains unmeasured? | [Reproducibility](REPRODUCIBILITY.md) |
 
 The inspected implementation supports these mechanisms. Their utility for a new model size, corpus or machine needs matched measurement. No benchmark number is transferred from a synthetic locality task to a real checkpoint without the corresponding experiment.
-

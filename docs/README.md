@@ -1,17 +1,21 @@
 # Project Chronos — architecture and runtime documentation
 
-![Chronos forward stack: separate input and output lanes, prelude, recurrent region and coda](assets/arch/chronos_forward_stack.png)
+![Token computation, execution orders and state interpolation](assets/arch/chronos_forward_stack.png)
 
 Chronos combines recurrent-depth execution, routed and shared experts, and out-of-core weight residency. These chapters describe the model and runtime, derive their governing equations, and document the scope of the recorded experiments.
 
 Start with [the overview](OVERVIEW.md), then follow [the integrated kernel chapter](KERNEL_ARCHITECTURE.md). The [symbols chapter](SYMBOLS.md) separates token, layer, iteration, horizon and storage axes.
 
-## What the kernel looks like inside
+## Architecture plates
 
-| Block interior | Expert communities | SSD kernel |
+The [illustrated guide](assets/arch/README.md) includes editable vectors, print files and source links for all nine plates. The [0.3.7 measurements](../reports/recurrent_training_20261213/README.md) cover numerical checks, short training runs, attention memory and process disk reads.
+
+| Computation | Expert locality | Physical transfers |
 |---|---|---|
-| ![Four supported block configurations](assets/arch/chronos_block_interior.png) | ![Routed and shared experts under a fixed partition](assets/arch/chronos_expert_communities.png) | ![Cluster-aware selective paging](assets/arch/chronos_ssd_kernel.png) |
-| MLA/SWA × dense/MoE configuration variants; every block is a two-sublayer Pre-Norm residual module. See [KERNEL_ARCHITECTURE.md §2](KERNEL_ARCHITECTURE.md#2-every-full-block-contains-attention-and-an-mlp) and [ATTENTION.md](ATTENTION.md). | Routed experts selected by a top-$`k`$ softmax, shared experts always on, cluster-locality objective `1 − I(w;c)/log N_c`. See [MOE_ROUTING.md](MOE_ROUTING.md) and [CLUSTER_LOCALITY.md](CLUSTER_LOCALITY.md). | Cluster-packed `.ctsr` pages, bounded prefetch queue, LRU and planned eviction, `on_demand` vs `sync_on_demand` cold-miss policies. See [RESIDENCY.md](RESIDENCY.md) and [LAZY_EXPERTS.md](LAZY_EXPERTS.md). |
+| [![Two residual paths and feed-forward alternatives](assets/arch/chronos_block_interior.png)](KERNEL_ARCHITECTURE.md) | [![Fixed groups, expert budget and repacking](assets/arch/chronos_expert_communities.png)](CLUSTER_LOCALITY.md) | [![MLX and CUDA inference with a separate training-state path](assets/arch/chronos_ssd_kernel.png)](LAZY_EXPERTS.md) |
+| [Attention state](ATTENTION.md) · [Routing](MOE_ROUTING.md) | [Cluster budgets](CLUSTER_LOCALITY.md) · [Prediction](LOOKAHEAD.md) | [Residency](RESIDENCY.md) · [Storage](LAZY_EXPERTS.md) |
+| [![Shared gradients](assets/arch/chronos_shared_gradients.png)](THEORY.md) | [![Forecast timing](assets/router_lookahead.png)](LOOKAHEAD.md) | [![Cache ownership](assets/arch/chronos_latent_attention.png)](ATTENTION.md) |
+| [Gradient accumulation](THEORY.md) | [Prefetch timing](LOOKAHEAD.md) | [Persistent and transient attention state](ATTENTION.md) |
 
 ## Reading routes
 
@@ -34,8 +38,8 @@ flowchart TD
 | [THEORY.md](THEORY.md) | Which stability, information and resource statements can be derived, and under what assumptions? |
 | [ATTENTION.md](ATTENTION.md) | What is projected, cached, reconstructed and masked in MLA/SWA? |
 | [MOE_ROUTING.md](MOE_ROUTING.md) | How do dispatch, shared averaging, fallback and regularizers work? |
-| [CLUSTER_LOCALITY.md](CLUSTER_LOCALITY.md) | How does a fixed partition shape the mutual-information objective? |
-| [LOOKAHEAD.md](LOOKAHEAD.md) | How are future-token expert distributions predicted and trained? |
+| [CLUSTER_LOCALITY.md](CLUSTER_LOCALITY.md) | How do cluster and expert budgets affect routing? |
+| [LOOKAHEAD.md](LOOKAHEAD.md) | What can the predictor know before a decode step? |
 | [LOOP_DEPTH.md](LOOP_DEPTH.md) | What do matched-step and matched-time recurrent experiments show? |
 | [LAZY_EXPERTS.md](LAZY_EXPERTS.md) | How do expert pages move through loading, admission and materialization? |
 | [RESIDENCY.md](RESIDENCY.md) | Which eviction policies and counters describe the runtime? |
@@ -48,6 +52,8 @@ flowchart TD
 
 ## Measured evidence at a glance
 
+[Recurrent training study](../reports/recurrent_training_20261213/README.md) · [中文实测](../reports/recurrent_training_20261213/README_zh.md) · [Data and conditions](../reports/recurrent_training_20261213/measurements.json)
+
 | Loop depth, validation CE across arms | Expert residency, policies on the 50 M checkpoint | Long-context, measured peak memory and throughput |
 |---|---|---|
 | ![Validation CE across loop configurations](assets/loop_depth_ce_curves.png) | ![Expert residency policies on a fixed checkpoint](assets/residency_bench.png) | ![Long-context training on real-corpus data](assets/long_context_throughput.png) |
@@ -55,7 +61,7 @@ flowchart TD
 
 ## How figures and formulas are used
 
-Mechanism diagrams accompany the governing equations. Mermaid source is embedded in Markdown, with rendered SVG copies under `assets/mermaid/`.
+Mechanism diagrams accompany the governing equations. The chapters retain Mermaid for control flow and protocol details. Earlier renderings are archived under `assets/mermaid/`.
 
 Data panels are generated from recorded JSONs. Captions specify the measurement conditions and units. Expert-community diagrams illustrate routing and page partitions; their positions are schematic.
 
@@ -77,4 +83,3 @@ The recorded benchmarks cover selected small-model experiments. Several are sing
 ## Source references and language
 
 Implementation and experiment links are relative to the repository root. The English chapters provide the detailed specification. [The Chinese guide](READING_GUIDE_ZH.md) introduces the reading path and key concepts.
-

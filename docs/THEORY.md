@@ -348,6 +348,10 @@ flowchart TD
 
 Training does not physically break on halting. However, scheduled depth jitter can choose a smaller batch-wide depth before execution. Thus “training always runs configured maximum depth” is too strong. Inference with per-iteration cache slots cannot leave unwritten cache holes; the [executor](../chronos/model/model_chronos.py#L267) restricts early exit accordingly.
 
+![Shared projection gradients, embedding scatter and adaptive weights](assets/arch/chronos_shared_gradients.png)
+
+Recurrent training and adaptive state mixing. **a** Each call casts shared keys and values (KV) to compute precision for its query (Q). Gradients meet in 32-bit floating point (FP32). **b** Repeated token identifiers (IDs) contribute to one embedding row. **c** In this example the second state gets weight *w*. The threshold-crossing state gets the remainder. The final call executes with zero mixture weight. [Numerical checks](../reports/recurrent_training_20261213/README.md)
+
 ## 7. The implemented objective is a configurable sum
 
 The base loss depends on the training stage. The following decomposition avoids applying any coefficient twice:
@@ -377,4 +381,3 @@ The coefficient application is in [chronos_loss_term](../chronos/trainer/loss_mi
 The implementation specifies module placement, tensor shapes, cache ownership and coefficient application. Stored JSONs establish the recorded experiment values under their logged conditions. They do not establish global ODE convergence, a contraction certificate, optimal halting or a universal architecture ranking.
 
 A stronger theoretical evaluation would measure local sensitivity under controlled context, distinguish writer and reader Jacobians, and test order effects across matched budgets. A stronger systems evaluation would connect routing decisions to byte traffic, wait time and final task quality. Those measurements belong alongside the conditional derivations, with source records and independent repetitions.
-

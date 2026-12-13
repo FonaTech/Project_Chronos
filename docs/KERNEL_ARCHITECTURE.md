@@ -6,9 +6,9 @@ The diagrams are schematic. Configuration symbols describe a family of models, r
 
 ## 1. The end-to-end execution contract
 
-![Configurable forward stack with separate input and output lanes](assets/arch/chronos_forward_stack.png)
+![Execution orders and one recurrent call](assets/arch/chronos_forward_stack.png)
 
-*Figure K1. Forward execution and supported block interiors. Input lookup and output vocabulary projection are separate operations. Weight tying can make their matrices identical. MLA, multi-head latent attention; SWA, sliding-window attention; MoE, mixture of experts; FFN, feed-forward network; KV, key–value. The four interior cards are configuration alternatives, not four mandatory serial layer types.*
+*Figure K1. Forward paths and recurrent state. **a** Input lookup and the vocabulary head can share weights. **b** A and B identify reused blocks in layer and block order. **c** The original state enters the outer interpolation separately from the conditioned block input. IDs denote token identifiers.*
 
 Let the physical backbone contain $L_{\mathrm{phys}}=P+G+C$ blocks. The prelude contains $P$ blocks, the recurrent region contains $G$, and the coda contains $C$. At recurrent depth $R>1$, the prelude and coda each execute once. The recurrent region executes according to the selected loop order.
 
@@ -56,7 +56,7 @@ These observation points are implemented in the [forward dispatch](../chronos/mo
 
 ![Four supported attention and MLP combinations](assets/arch/chronos_block_interior.png)
 
-*Figure K2. Full pre-normalization residual circuits. Every card contains attention and an MLP. The attention family depends on physical layer parity; the MLP family depends on a model-wide switch. Orange dashed links carry router gates; solid links carry hidden states. Shared experts contribute their mean output. MLA, multi-head latent attention; SWA, sliding-window attention; MLP, multilayer perceptron; RMSNorm, root mean square normalization.*
+*Figure K2. Two residual paths inside one block. **a** Root mean square normalization (RMSNorm) precedes each branch. **b** Multi-head latent attention (MLA) stores a compressed history. Sliding-window attention (SWA) keeps the latest keys (K) and values (V). **c** A dense gated network or a mixture of experts (MoE) supplies the feed-forward output. The router weights only the selected branch.*
 
 For a full block $F_\ell$, define
 
@@ -216,7 +216,7 @@ in bounded decode. A shared prefill view can be longer than the retained cache. 
 
 ![Expert-page partition and routing-locality objective](assets/arch/chronos_expert_communities.png)
 
-*Figure K3. Routing-locality mechanism. The shared branch and selected routed experts receive hidden states independently. The optional loss encourages within-stream cluster concentration and across-stream diversity over a fixed expert-ID partition. Node positions are illustrative, not measured high-dimensional embeddings. An offline coactivation graph supplies a separate optional layout route.*
+*Figure K3. Locality objectives and storage layout. **a** A document can concentrate dispatches within its cluster budget while other documents favor other groups. **b** The separate per-token objective ranks expert identifiers (IDs) using current dispatches and optional history. **c** Coactivation traces can define a different offline packing. Node positions and counts are schematic.*
 
 Define expert-to-cluster membership $`A_{i,c}\in\{0,1\}`$. Aggregate routing probabilities over tokens and dispatches within a stream unit $w$:
 
@@ -226,7 +226,7 @@ p(c\mid w)=\sum_i A_{i,c}\,\mathrm{mean}_{(t,v)\in w}p_{t,v,i}.
 
 <p align="right">(K.9)</p>
 
-Here $v$ indexes actual dispatches, including recurrent calls. A window objective uses the mutual information
+Here $v$ indexes actual dispatches, including recurrent calls. The default cluster budget penalizes mass outside each stream’s highest-mass groups. A separate entropy term favors a balanced marginal across streams. The optional `mutual_info` objective uses
 
 $$
 \begin{gathered}
@@ -254,7 +254,7 @@ The fixed partition does not move expert weight vectors in a learned geometric e
 
 ![Cluster-aware lazy-expert runtime](assets/arch/chronos_ssd_kernel.png)
 
-*Figure K4. Storage and runtime control. The host-to-device lane describes Torch/CUDA. MLX uses evaluated arrays in unified memory. The requested-page filtering guarantee belongs to the Torch reader; MLX can materialize a whole cluster transiently before bounded warm admission. Solid links describe weights; dashed links describe requests and policy. SSD, solid-state drive; RAM, random-access memory; H2D, host-to-device; LRU, least recently used.*
+*Figure K4. Expert weight and optimizer transfers. **a** Apple MLX evaluates selected arrays in unified memory. **b** PyTorch can coordinate host-to-device (H2D) transfers with CUDA events. **c** The paged MLX optimizer reads and writes expert master weights and moments in 32-bit floating point (FP32). SSD denotes a solid-state drive. ID denotes an identifier.*
 
 A `.ctsr` file is a safetensors-backed cluster container in the inspected implementation. `cluster_manifest.json` maps experts and clusters to files and can record layer/group ownership. See [manifest fields](../chronos/io/storage.py#L61) and [reader implementation](../chronos/io/storage.py#L169).
 
@@ -291,7 +291,7 @@ If $`\|\bar S(h)-E_i(h)\|\le D(h)`$ for the missed experts, then its norm is bou
 
 | Operation | Torch/CUDA path | MLX path |
 |---|---|---|
-| Loading | Safetensors reader filters chosen layer/expert pages before `get_tensor` | Cluster loading can evaluate a whole file before admission |
+| Loading | Filters selected layer and expert slices before `get_tensor` | Evaluates the requested expert and neighbors that fit free warm slots |
 | Warm weights | Host cache, pinned when the backend supports it | Evaluated MLX arrays in unified memory |
 | Promotion | Materialization and H2D copies, with per-expert event waits | Bind already evaluated arrays; no separate CUDA H2D copy |
 | Queue | Bounded Python FIFO; oldest queued request can be dropped | Separate MLX prefetch implementation; inspect its contracts |

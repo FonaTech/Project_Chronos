@@ -4,6 +4,8 @@ Recurrent depth changes how often physical blocks execute. It does not create an
 
 This chapter uses the repository's 15M experiment JSONs as measurement records. [THEORY.md](THEORY.md) derives the conditioned update and its mathematical limits. [KERNEL_ARCHITECTURE.md](KERNEL_ARCHITECTURE.md) defines the complete module graph.
 
+The [0.3.7 comparisons](../reports/recurrent_training_20261213/README.md) use a separate control. They keep the depth table allocated and disable recurrence in the one-pass model. The historical runs below vary the size of that table.
+
 ## 1. Physical blocks, virtual calls and the depth-one boundary
 
 Let $P$, $G$ and $C$ be the numbers of prelude, recurrent and coda physical blocks. Let $R$ be recurrent depth. An enabled recurrent execution without halting or later-group reduction performs
@@ -16,17 +18,9 @@ $$
 
 The physical parameter blocks remain $P+G+C$. Depth embeddings add a smaller $R\times d$ parameter table, so total parameter count is not exactly invariant across depths. The recorded totals are 14,979,853 for `d1`, 14,980,333 for depth four, and 14,980,973 for depth eight. These values are the respective JSON `params.total` fields.
 
-```mermaid
-flowchart TB
-    TOK["Token IDs"] --> EMB["Input embedding"]
-    EMB --> PRE["P prelude physical blocks"]
-    PRE --> CORE["G recurrent physical blocks"]
-    CORE -. "repeat under selected order" .-> CORE
-    CORE --> CODA["C coda physical blocks"]
-    CODA --> NORM["Final RMSNorm"] --> HEAD["Separate output linear head"]
-    PRE -. "R greater than one: observe<br/>post-prelude state" .-> LA["Lookahead prediction"]
-```
-*Figure L1. Physical partitions in the recurrent forward path. Prelude and coda execute outside the recurrent repeat. RMSNorm, root mean square normalization. The full-depth call count is Equation L1; early exit and later-group reduction change it. The schematic does not fix a model size.*
+![Prelude, repeated physical groups, coda and two execution orders](assets/arch/chronos_forward_stack.png)
+
+*Figure L1. Reusing physical blocks. **a** The prelude and coda execute once. Input and output weights may be tied. IDs denote token identifiers. **b** A and B denote physical blocks. **c** The outer interpolation receives the state from before conditioning. Equation L1 assumes every recurrent group runs at each depth.*
 
 Every ordinary block contains attention and an MLP residual sublayer. With hybrid attention enabled, physical parity selects multi-head latent attention (MLA) or sliding-window attention (SWA). `use_moe` selects the model-wide MLP family. The letters used in older loop illustrations identify physical positions; they do not define attention-free B/C block types. See [ChronosBlock](../chronos/model/model_chronos.py#L55) and [make_attention](../chronos/model/hybrid_attention.py#L405).
 
