@@ -1,0 +1,914 @@
+{
+  "panels": [
+    {
+      "panel": "2a",
+      "values": [
+        {
+          "label": "a_base",
+          "value": 50,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_base/trajectory/0/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_base",
+          "value": 100,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_base/trajectory/1/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_base",
+          "value": 200,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_base/trajectory/2/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_base",
+          "value": 400,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_base/trajectory/3/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_base",
+          "value": 7.853892278671265,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_base/trajectory/0/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_base",
+          "value": 7.4349503993988035,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_base/trajectory/1/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_base",
+          "value": 6.986482715606689,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_base/trajectory/2/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_base",
+          "value": 6.698577213287353,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_base/trajectory/3/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_oldft",
+          "value": 50,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_oldft/trajectory/0/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_oldft",
+          "value": 100,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_oldft/trajectory/1/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_oldft",
+          "value": 200,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_oldft/trajectory/2/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_oldft",
+          "value": 400,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_oldft/trajectory/3/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_oldft",
+          "value": 7.7334850311279295,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_oldft/trajectory/0/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_oldft",
+          "value": 7.220436763763428,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_oldft/trajectory/1/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_oldft",
+          "value": 6.786101293563843,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_oldft/trajectory/2/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_oldft",
+          "value": 6.381911706924439,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_oldft/trajectory/3/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_d1",
+          "value": 50,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_d1/trajectory/0/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_d1",
+          "value": 100,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_d1/trajectory/1/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_d1",
+          "value": 200,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_d1/trajectory/2/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_d1",
+          "value": 400,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_d1/trajectory/3/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_d1",
+          "value": 7.498301410675049,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_d1/trajectory/0/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_d1",
+          "value": 6.959018707275391,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_d1/trajectory/1/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_d1",
+          "value": 6.4240882873535154,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_d1/trajectory/2/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_d1",
+          "value": 5.976887226104736,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_d1/trajectory/3/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_new",
+          "value": 50,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_new/trajectory/0/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_new",
+          "value": 100,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_new/trajectory/1/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_new",
+          "value": 200,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_new/trajectory/2/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_new",
+          "value": 400,
+          "unit": "update",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_new/trajectory/3/step",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_new",
+          "value": 7.324116182327271,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_new/trajectory/0/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_new",
+          "value": 6.816785097122192,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_new/trajectory/1/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_new",
+          "value": 6.335768127441407,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_new/trajectory/2/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_new",
+          "value": 5.891383075714112,
+          "unit": "nat/token",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_new/trajectory/3/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        }
+      ]
+    },
+    {
+      "panel": "2b",
+      "values": [
+        {
+          "label": "a_base",
+          "value": 811.2507668498822,
+          "unit": "perplexity",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_base/trajectory/3/ppl",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "c_default",
+          "value": 811.9744699939018,
+          "unit": "perplexity",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/c_default/trajectory/3/ppl",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_oldft",
+          "value": 591.0565552111665,
+          "unit": "perplexity",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_oldft/trajectory/3/ppl",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_d1",
+          "value": 394.2113654962478,
+          "unit": "perplexity",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_d1/trajectory/3/ppl",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "a_new",
+          "value": 361.90548106926946,
+          "unit": "perplexity",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/a_new/trajectory/3/ppl",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "f_g2",
+          "value": 348.36211275798547,
+          "unit": "perplexity",
+          "scope": "15M, 81,920 development labels, 8,192 training tokens per update",
+          "source": "measurements.json",
+          "page": "#/small/arms/f_g2/trajectory/3/ppl",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        }
+      ]
+    },
+    {
+      "panel": "2c",
+      "values": [
+        {
+          "label": "b30_default",
+          "value": 7.4131324768066404,
+          "unit": "nat/token",
+          "scope": "30M, 61,440 development labels, same weights at three depth caps",
+          "source": "measurements.json",
+          "page": "#/medium/arms/b30_default/truncated_ce/1",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "b30_default",
+          "value": 7.28548526763916,
+          "unit": "nat/token",
+          "scope": "30M, 61,440 development labels, same weights at three depth caps",
+          "source": "measurements.json",
+          "page": "#/medium/arms/b30_default/truncated_ce/4",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "b30_default",
+          "value": 7.280388069152832,
+          "unit": "nat/token",
+          "scope": "30M, 61,440 development labels, same weights at three depth caps",
+          "source": "measurements.json",
+          "page": "#/medium/arms/b30_default/trajectory/1/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "b30_same",
+          "value": 7.318771457672119,
+          "unit": "nat/token",
+          "scope": "30M, 61,440 development labels, same weights at three depth caps",
+          "source": "measurements.json",
+          "page": "#/medium/arms/b30_same/truncated_ce/1",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "b30_same",
+          "value": 6.358737277984619,
+          "unit": "nat/token",
+          "scope": "30M, 61,440 development labels, same weights at three depth caps",
+          "source": "measurements.json",
+          "page": "#/medium/arms/b30_same/truncated_ce/4",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "b30_same",
+          "value": 6.296621513366699,
+          "unit": "nat/token",
+          "scope": "30M, 61,440 development labels, same weights at three depth caps",
+          "source": "measurements.json",
+          "page": "#/medium/arms/b30_same/trajectory/1/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "p30_g2",
+          "value": 6.324884414672852,
+          "unit": "nat/token",
+          "scope": "30M, 61,440 development labels, same weights at three depth caps",
+          "source": "measurements.json",
+          "page": "#/medium/arms/p30_g2/truncated_ce/1",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "p30_g2",
+          "value": 6.084467792510987,
+          "unit": "nat/token",
+          "scope": "30M, 61,440 development labels, same weights at three depth caps",
+          "source": "measurements.json",
+          "page": "#/medium/arms/p30_g2/truncated_ce/4",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "p30_g2",
+          "value": 6.010155200958252,
+          "unit": "nat/token",
+          "scope": "30M, 61,440 development labels, same weights at three depth caps",
+          "source": "measurements.json",
+          "page": "#/medium/arms/p30_g2/trajectory/1/ce",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        }
+      ]
+    },
+    {
+      "panel": "3a",
+      "values": [
+        {
+          "label": "a_noeco hit_rate",
+          "value": 94.24768518518518,
+          "unit": "percent",
+          "scope": "15M, six resident expert IDs out of 24, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/a_noeco/hit_rate",
+          "exp_or_sim": "measured",
+          "multiplier": 100
+        },
+        {
+          "label": "a_new hit_rate",
+          "value": 98.20601851851852,
+          "unit": "percent",
+          "scope": "15M, six resident expert IDs out of 24, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/a_new/hit_rate",
+          "exp_or_sim": "measured",
+          "multiplier": 100
+        },
+        {
+          "label": "a_hi hit_rate",
+          "value": 99.31712962962963,
+          "unit": "percent",
+          "scope": "15M, six resident expert IDs out of 24, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/a_hi/hit_rate",
+          "exp_or_sim": "measured",
+          "multiplier": 100
+        },
+        {
+          "label": "a_noeco first_use_hit_rate",
+          "value": 67.87204450625869,
+          "unit": "percent",
+          "scope": "15M, six resident expert IDs out of 24, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/a_noeco/first_use_hit_rate",
+          "exp_or_sim": "measured",
+          "multiplier": 100
+        },
+        {
+          "label": "a_new first_use_hit_rate",
+          "value": 86.33364750235627,
+          "unit": "percent",
+          "scope": "15M, six resident expert IDs out of 24, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/a_new/first_use_hit_rate",
+          "exp_or_sim": "measured",
+          "multiplier": 100
+        },
+        {
+          "label": "a_hi first_use_hit_rate",
+          "value": 93.4878587196468,
+          "unit": "percent",
+          "scope": "15M, six resident expert IDs out of 24, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/a_hi/first_use_hit_rate",
+          "exp_or_sim": "measured",
+          "multiplier": 100
+        }
+      ]
+    },
+    {
+      "panel": "3b",
+      "values": [
+        {
+          "label": "a_noeco",
+          "value": 401.59375,
+          "unit": "MiB",
+          "scope": "15M, six resident expert IDs out of 24, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/a_noeco/counts/os_disk_read_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "a_new",
+          "value": 142.11328125,
+          "unit": "MiB",
+          "scope": "15M, six resident expert IDs out of 24, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/a_new/counts/os_disk_read_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "a_hi",
+          "value": 55.1484375,
+          "unit": "MiB",
+          "scope": "15M, six resident expert IDs out of 24, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/a_hi/counts/os_disk_read_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        }
+      ]
+    },
+    {
+      "panel": "3c",
+      "values": [
+        {
+          "label": "p30_g2",
+          "value": 4,
+          "unit": "pages",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2/pages",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "p30_g2_5",
+          "value": 5,
+          "unit": "pages",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2_5/pages",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "p30_g2_6",
+          "value": 6,
+          "unit": "pages",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2_6/pages",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "p30_g2_8",
+          "value": 8,
+          "unit": "pages",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2_8/pages",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "p30_g2_12",
+          "value": 12,
+          "unit": "pages",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2_12/pages",
+          "exp_or_sim": "measured",
+          "multiplier": 1
+        },
+        {
+          "label": "p30_g2",
+          "value": 3450.73046875,
+          "unit": "MiB",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2/counts/os_disk_read_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "p30_g2_5",
+          "value": 1854.96484375,
+          "unit": "MiB",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2_5/counts/os_disk_read_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "p30_g2_6",
+          "value": 860.9921875,
+          "unit": "MiB",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2_6/counts/os_disk_read_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "p30_g2_8",
+          "value": 277.23046875,
+          "unit": "MiB",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2_8/counts/os_disk_read_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "p30_g2_12",
+          "value": 69.87109375,
+          "unit": "MiB",
+          "scope": "30M, fixed pair checkpoint, varying resident capacity, 240 positions, MLX forecast",
+          "source": "measurements.json",
+          "page": "#/paging/p30_g2_12/counts/os_disk_read_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        }
+      ]
+    },
+    {
+      "panel": "4a",
+      "values": [
+        {
+          "label": "Per call",
+          "value": 1.875,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/256/hypothetical_one_slot_per_call",
+          "exp_or_sim": "estimated",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "Per call",
+          "value": 3.75,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/512/hypothetical_one_slot_per_call",
+          "exp_or_sim": "estimated",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "Per call",
+          "value": 7.5,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/1024/hypothetical_one_slot_per_call",
+          "exp_or_sim": "estimated",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "Per call",
+          "value": 10.0,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/2048/hypothetical_one_slot_per_call",
+          "exp_or_sim": "estimated",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "Per call",
+          "value": 15.0,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/4096/hypothetical_one_slot_per_call",
+          "exp_or_sim": "estimated",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "BF16",
+          "value": 0.5625,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/256/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "BF16",
+          "value": 1.125,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/512/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "BF16",
+          "value": 2.25,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/1024/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "BF16",
+          "value": 3.0,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/2048/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "BF16",
+          "value": 4.5,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/auto/4096/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "INT8",
+          "value": 0.31640625,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/int8/256/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "INT8",
+          "value": 0.6328125,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/int8/512/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "INT8",
+          "value": 1.265625,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/int8/1024/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "INT8",
+          "value": 1.6875,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/int8/2048/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "INT8",
+          "value": 2.53125,
+          "unit": "MiB",
+          "scope": "30M pair, single sequence, six physical layers, maximum depth eight, SWA window 1,024",
+          "source": "measurements.json",
+          "page": "#/kv/bf16/modes/int8/4096/bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        }
+      ]
+    },
+    {
+      "panel": "4b",
+      "values": [
+        {
+          "label": "m7_full",
+          "value": 3411.37917137146,
+          "unit": "MiB",
+          "scope": "15M, 8,192 training tokens per update, sequence 256, 16 steps, identical final weights in each pair",
+          "source": "measurements.json",
+          "page": "#/memory/arms/m7_full/mlx_training_peak_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "m7_g1",
+          "value": 2397.9794597625732,
+          "unit": "MiB",
+          "scope": "15M, 8,192 training tokens per update, sequence 256, 16 steps, identical final weights in each pair",
+          "source": "measurements.json",
+          "page": "#/memory/arms/m7_g1/mlx_training_peak_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "m7_low",
+          "value": 1011.4382991790771,
+          "unit": "MiB",
+          "scope": "15M, 8,192 training tokens per update, sequence 256, 16 steps, identical final weights in each pair",
+          "source": "measurements.json",
+          "page": "#/memory/arms/m7_low/mlx_training_peak_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "m7_full_rec",
+          "value": 2190.3038692474365,
+          "unit": "MiB",
+          "scope": "15M, 8,192 training tokens per update, sequence 256, 16 steps, identical final weights in each pair",
+          "source": "measurements.json",
+          "page": "#/memory/arms/m7_full_rec/mlx_training_peak_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "m7_g1_rec",
+          "value": 1766.7446308135986,
+          "unit": "MiB",
+          "scope": "15M, 8,192 training tokens per update, sequence 256, 16 steps, identical final weights in each pair",
+          "source": "measurements.json",
+          "page": "#/memory/arms/m7_g1_rec/mlx_training_peak_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        },
+        {
+          "label": "m7_disk",
+          "value": 910.0316944122314,
+          "unit": "MiB",
+          "scope": "15M, 8,192 training tokens per update, sequence 256, 16 steps, identical final weights in each pair",
+          "source": "measurements.json",
+          "page": "#/memory/arms/m7_disk/mlx_training_peak_bytes",
+          "exp_or_sim": "measured",
+          "multiplier": 9.5367431640625e-07
+        }
+      ]
+    }
+  ]
+}
