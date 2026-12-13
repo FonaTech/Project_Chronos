@@ -63,7 +63,7 @@ def add_topology_args(parser, *, defaults: bool = False):
     parser.add_argument("--moe_intermediate_size", type=int, default=d)
     parser.add_argument("--num_attention_heads", type=int, default=(8 if defaults else None))
     parser.add_argument("--num_key_value_heads", type=int, default=(4 if defaults else None))
-    parser.add_argument("--rope_dim", type=int, default=(32 if defaults else None))
+    parser.add_argument("--rope_dim", type=int, default=None)
     parser.add_argument("--kv_latent_dim", type=int, default=(64 if defaults else None))
     parser.add_argument("--vocab_size", type=int, default=(6400 if defaults else None))
     parser.add_argument("--tokenizer_path", default=None,
@@ -82,7 +82,7 @@ def add_topology_args(parser, *, defaults: bool = False):
     )
     parser.add_argument(
         "--recurrent_latent_refinement", action=argparse.BooleanOptionalAction,
-        default=(True if defaults else None),
+        default=None,
     )
     parser.add_argument(
         "--training_paging", action=argparse.BooleanOptionalAction,
@@ -98,6 +98,19 @@ def add_topology_args(parser, *, defaults: bool = False):
     # Additional kernel settings use one typed registry for CLI registration;
     # checkpoint-backed stages leave omitted values unset.
     fields = {
+        "architecture_version": (int, 2),
+        "embedding_scale": (float, 1.0),
+        "embedding_lr_scale": (float, 1.0),
+        "lambda_lookahead_current": (float, 0.0),
+        "lambda_page_budget": (float, 0.0),
+        "page_budget_experts": (int, 0),
+        "page_budget_history": (float, .8),
+        "router_scope": (str, "per_iteration"),
+        "recurrent_attention_mode": (str, None),
+        "recurrent_order": (str, "layer"),
+        "recurrent_later_topk": (int, 0),
+        "recurrent_later_groups": (int, 0),
+        "recurrent_dt_param": (str, "clamp"),
         "recurrent_strategy": (str, "scheduled"),
         "recurrent_depth_jitter": (float, 0.),
         "depth_schedule": (str, "fixed_then_adaptive"),
@@ -118,6 +131,7 @@ def add_topology_args(parser, *, defaults: bool = False):
         parser.add_argument("--"+name, type=kind, default=value if defaults else None)
     for name, value in (("recurrent_enabled", True), ("layer_aware_lookahead", True),
                         ("layer_aware_cache", True), ("activation_checkpointing", False),
+                        ("lookahead_input_detach", False),
                         ("cluster_input_detach", True)):
         parser.add_argument("--"+name, action=argparse.BooleanOptionalAction, default=value if defaults else None)
 
@@ -149,12 +163,11 @@ def build_pretrain_config(args) -> ChronosConfig:
         "cluster_locality_window": getattr(args, "cluster_locality_window", DEFAULT_WINDOW),
         "vram_budget_gb": getattr(args, "vram_budget_gb", 4.0),
         "use_moe": True,
-        "architecture_version": 2,
+        "architecture_version": getattr(args, "architecture_version", None) or 2,
         "recurrent_enabled": getattr(args, "recurrent_enabled", True),
         "adaptive_halting": getattr(args, "adaptive_halting", True),
         "halting_threshold": getattr(args, "halting_threshold", 0.99),
         "max_inference_depth": getattr(args, "max_inference_depth", None),
-        "recurrent_latent_refinement": getattr(args, "recurrent_latent_refinement", True),
         "layer_aware_lookahead": getattr(args, "layer_aware_lookahead", True),
         "layer_aware_cache": getattr(args, "layer_aware_cache", True),
         "training_paging": getattr(args, "training_paging", False),
@@ -244,5 +257,7 @@ def load_stage_tokenizer(args, config, checkpoint_path: str | None = None):
         raise ValueError(
             f"tokenizer at {path} has {len(tokenizer)} entries for a {vocab}-entry checkpoint; "
             "pass the checkpoint's own tokenizer with --tokenizer_path")
+    if args is not None:
+        args.tokenizer_path = os.path.abspath(path)
     print(f"[tokenizer] {path} ({len(tokenizer)} entries, model vocab {vocab})")
     return tokenizer

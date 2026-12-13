@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass
 
 from chronos.expert_clusters import PAGING_MODES, inference_clusters, paging_tag, trained_with_clusters
 
-RESIDENCY_MODES = ("planned", "window")
+RESIDENCY_MODES = ("planned", "window", "forecast")
 # Defaults shared by every entry point (the engine's own defaults).
 DEFAULT_RESIDENCY = "planned"
 DEFAULT_RESIDENCY_DECAY = 0.7
@@ -37,7 +37,7 @@ class LazyOptions:
     """User-facing lazy-expert settings; every field has a working default."""
 
     paging: str = "auto"                         # auto | cluster | expert
-    residency: str = DEFAULT_RESIDENCY           # planned | window
+    residency: str = DEFAULT_RESIDENCY           # planned | window | forecast
     residency_decay: float = DEFAULT_RESIDENCY_DECAY
     decode_wait_s: float = DEFAULT_DECODE_WAIT_S
     verify_wait_s: float = DEFAULT_VERIFY_WAIT_S
@@ -84,7 +84,7 @@ def page_layout(config, paging: str = "auto") -> dict:
 # ── cache location ────────────────────────────────────────────────
 
 def checkpoint_cache_dir(model_path: str, config, *, backend: str = "torch", tag: str = "e",
-                         root: str | None = None) -> str:
+                         root: str | None = None, page_dtype: str | None = None) -> str:
     """Per-checkpoint expert cache directory.
 
     The key is path + size + mtime + core topology, so a changed checkpoint
@@ -106,6 +106,9 @@ def checkpoint_cache_dir(model_path: str, config, *, backend: str = "torch", tag
             topology = tuple(getattr(config, k, "") for k in (
                 "vocab_size", "hidden_size", "num_hidden_layers", "num_experts", "moe_intermediate_size"))
             raw = f"{os.path.abspath(model_path)}:{st.st_size}:{st.st_mtime_ns}:{topology}"
+            if page_dtype is not None:
+                # A cache rounded to BF16 cannot be used to recover FP32 weights.
+                raw += f":{page_dtype}"
             name_dir = os.path.join(base, "ckpt_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16])
     if backend == "mlx":
         name_dir += "_mlx"
@@ -181,6 +184,8 @@ def apply_torch_budget(engine, config, ram_ratio: float | str | None = 1.0) -> d
     if hard_ram is not None:
         ram_cap = max(1, min(ram_cap, int(hard_ram)))
     budget["effective_vram_expert_budget"], budget["effective_ram_expert_budget"] = vram_cap, ram_cap
+    budget["effective_expert_budget"] = vram_cap
+    budget["budget_clamped"] |= min(vram_cap, ram_cap) != budget["requested_expert_budget"]
     store.vram_capacity = vram_cap
     store.ram_capacity = ram_cap
     store.vram_lru.capacity = vram_cap
@@ -257,9 +262,10 @@ def write_mlx_cache(store, get_tensor, keys, clusters=None) -> None:
             for li in range(num_layers):
                 for pname in store._PARAM_NAMES:
                     key = f"model.layers.{li}.mlp.experts.{int(eid)}.{pname}"
-                    if key in keys:
-                        tensors[f"l{li}_e{int(eid)}{KEY_SEP}{pname}"] = (
-                            get_tensor(key).detach().to(dtype=page_dtype, device="cpu").contiguous())
+                    if key not in keys:
+                        raise ValueError(f"MLX lazy cache is missing expert tensor {key}")
+                    tensors[f"l{li}_e{int(eid)}{KEY_SEP}{pname}"] = (
+                        get_tensor(key).detach().to(dtype=page_dtype, device="cpu").contiguous())
         if not tensors:
             continue
         file_name = f"cluster_{cid}.ctsr"
@@ -343,30 +349,32 @@ def build_mlx_lazy_engine(model_path: str, config, options: LazyOptions | None =
     budget = expert_budget(config, opts.ram_ratio)
     config.recommended_resident_experts = int(budget["effective_vram_expert_budget"])
     config.recommended_ram_experts = int(budget["effective_ram_expert_budget"])
-    cache_dir = checkpoint_cache_dir(model_path, config, backend="mlx", tag=layout["tag"], root=cache_root)
+    precision = resolve_mlx(dtype)
+    cache_dir = checkpoint_cache_dir(model_path, config, backend="mlx", tag=layout["tag"],
+                                     root=cache_root, page_dtype=precision.compute)
 
     reader = weights = None
     if model_path and is_export_artifact(model_path):
         reader = open_export_reader(model_path)
         base_only = reader.load_state_dict(include_experts=False)
     elif model_path and os.path.exists(model_path):
-        weights = load_checkpoint_state_dict(model_path, map_location="cpu")
+        weights = load_checkpoint_state_dict(model_path, map_location="cpu", mmap=True)
         base_only = {k: v for k, v in weights.items() if ".mlp.experts." not in k}
     else:
         raise FileNotFoundError("lazy-expert inference needs a checkpoint or export artifact")
     engine = None
     try:
-        pt_model = ChronosForCausalLM(config)
-        if base_only:
-            load_state_dict_controlled(pt_model, base_only, allow_missing_substrings=(".mlp.experts.",))
-        torch_experts_to_placeholders(pt_model, config)
-        precision = resolve_mlx(dtype)
+        pt_model = ChronosForCausalLM(config, lazy_experts=True)
+        load_state_dict_controlled(pt_model, base_only)
         mlx_model = ChronosMLXModel.from_chronos_pytorch(pt_model.eval(), config, include_experts=False,
-                                                         dtype=precision.compute)
-        mlx_experts_to_placeholders(mlx_model)
+                                                         dtype=precision.compute, lazy_experts=True)
         del pt_model, base_only
         gc.collect()
         engine = ChronosMLXInferenceEngine(mlx_model, config, ssd_dir=cache_dir)
+        hot, warm = engine.store._capacity, engine.store._warm_capacity
+        config.recommended_resident_experts, config.recommended_ram_experts = hot, warm
+        budget.update(effective_expert_budget=hot, effective_vram_expert_budget=hot,
+                      effective_ram_expert_budget=warm, budget_clamped=hot != budget["requested_expert_budget"])
         reused = ensure_mlx_cache(engine.store, cache_dir, reader=reader, weights=weights,
                                   clusters=layout["clusters"])
     except BaseException:

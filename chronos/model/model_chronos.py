@@ -1,4 +1,5 @@
 import math
+from contextlib import nullcontext
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -6,7 +7,7 @@ from transformers import PreTrainedModel, GenerationMixin
 
 from .kernel import FeedForward, rope_tables
 from .config import ChronosConfig
-from .precision_ops import DocumentMask, RMSNorm, chunked_lm_loss, lm_head_logits
+from .precision_ops import DocumentMask, RMSNorm, TokenEmbedding, chunked_lm_loss, lm_head_logits
 from .lookahead_router import LookaheadRouter
 from .moe_chronos import ChronosMOEFeedForward
 from .hybrid_attention import MLAAttention, make_attention
@@ -52,14 +53,14 @@ class ChronosBlock(nn.Module):
       odd  layers → SlidingWindowAttention (bounded KV cache, local context)
     """
 
-    def __init__(self, layer_id: int, config: ChronosConfig):
+    def __init__(self, layer_id: int, config: ChronosConfig, *, lazy_experts: bool = False):
         super().__init__()
         self.config = config
         self.layer_id = layer_id
         self.self_attn = make_attention(layer_id, config)
         self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-        self.mlp = ChronosMOEFeedForward(config) if config.use_moe else FeedForward(config)
+        self.mlp = ChronosMOEFeedForward(config, lazy_experts=lazy_experts) if config.use_moe else FeedForward(config)
 
     def forward(
         self,
@@ -91,8 +92,14 @@ class ChronosBlock(nn.Module):
             extra = {}
             if kv_override is not None or return_shared_kv:
                 extra = {"kv_override": kv_override, "return_shared_kv": return_shared_kv}
-            if self.training and return_shared_kv and isinstance(self.self_attn, MLAAttention):
-                extra["share_projected"] = not self.self_attn.attention_config.activation_checkpointing
+            if return_shared_kv and isinstance(self.self_attn, MLAAttention):
+                # Layer order needs at most one layer's expanded K/V at a
+                # time. Only the latent enters the persistent cache. Block
+                # order keeps the smaller view across intervening layers.
+                # Training still shares projection gradients unless the
+                # blockwise kernel explicitly rebuilds from the latent.
+                extra["share_projected"] = self.training or (
+                    self.config.recurrent_order == "layer" and not self.config.mla_upproj_recompute)
             attn_out = self.self_attn(
                 self.input_layernorm(hidden_states),
                 position_embeddings,
@@ -139,15 +146,15 @@ class ChronosModel(nn.Module):
     - Exposes router_probs_seq for temporal loss computation
     """
 
-    def __init__(self, config: ChronosConfig):
+    def __init__(self, config: ChronosConfig, *, lazy_experts: bool = False):
         super().__init__()
         self.config = config
         self.vocab_size = config.vocab_size
         self.num_hidden_layers = config.num_hidden_layers
-        self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.embed_tokens = TokenEmbedding(config.vocab_size, config.hidden_size)
         self.dropout = nn.Dropout(config.dropout)
         self.layers = nn.ModuleList([
-            ChronosBlock(l, config) for l in range(self.num_hidden_layers)
+            ChronosBlock(l, config, lazy_experts=lazy_experts) for l in range(self.num_hidden_layers)
         ])
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.lookahead_router = LookaheadRouter(config)
@@ -183,20 +190,32 @@ class ChronosModel(nn.Module):
         """Run one physical block with optional selective recomputation."""
         if (
             bool(getattr(self.config, "activation_checkpointing", False))
-            and self.config.recompute_scope == "block" and self.training and not use_cache and not return_shared_kv
+            and self.config.recompute_scope == "block" and self.training and not use_cache
+            and past_key_value is None and torch.is_grad_enabled()
             and self._recompute_block(layer)
         ):
             from torch.utils.checkpoint import checkpoint
 
-            def transition(states):
-                return layer(
-                    states, position_embeddings, past_key_value=None,
-                    use_cache=False, attention_mask=attention_mask,
-                    available_expert_mask=available_expert_mask,
-                    latent_only=latent_only, kv_override=kv_override, top_k=top_k,
-                )[0]
+            moe = layer.mlp if isinstance(layer.mlp, ChronosMOEFeedForward) else None
+            incoming = moe._shared_topk_idx if moe is not None else None
+            first_call = True
 
-            return checkpoint(transition, hidden_states, use_reentrant=False), None
+            def transition(states, kv):
+                nonlocal first_call
+                replay = not first_call
+                first_call = False
+                with moe.replay_routing(incoming) if replay and moe is not None else nullcontext():
+                    return layer(
+                        states, position_embeddings, past_key_value=None,
+                        use_cache=False, attention_mask=attention_mask,
+                        available_expert_mask=available_expert_mask,
+                        latent_only=latent_only, kv_override=kv, top_k=top_k,
+                        return_shared_kv=return_shared_kv,
+                    )
+
+            # Non-reentrant checkpointing preserves nested tensor outputs, including
+            # the writer's KV, so reader gradients also reach the writer projections.
+            return checkpoint(transition, hidden_states, kv_override, use_reentrant=False)
         return layer(
             hidden_states, position_embeddings,
             past_key_value=past_key_value, use_cache=use_cache,
@@ -217,6 +236,7 @@ class ChronosModel(nn.Module):
         attention_mask,
         available_expert_masks,
         depth_override=None,
+        token_mask=None,
     ):
         """Execute Prelude → shared groups × depth → Coda.
 
@@ -297,7 +317,8 @@ class ChronosModel(nn.Module):
                 use_cache=use_cache, attention_mask=attention_mask,
                 available_expert_mask=mask_for(li), **tk,
             )
-            if mode == "per_iteration":
+            # A group without later readers never needs a shared training view.
+            if mode == "per_iteration" or (step == 0 and (depth == 1 or (later_g and group >= later_g))):
                 refined, presents[slot] = self._run_block(
                     layer, conditioned, position_embeddings,
                     past_key_value=past_key_values[slot], **block_kwargs)
@@ -345,7 +366,9 @@ class ChronosModel(nn.Module):
         
         def finish(states, halts, exited_early, hidden):
             # ACT is state interpolation rather than a ragged Python loop.
-            mixed, state = recurrent_auxiliary_state(states, halts, min_depth=min_depth, threshold=threshold)
+            mixed, state = recurrent_auxiliary_state(states, halts, min_depth=min_depth,
+                                                    threshold=threshold, token_mask=token_mask,
+                                                    fp32_mix=cfg.recurrent_accumulation == "float32")
             if adaptive_active:
                 hidden = mixed
             else:
@@ -451,6 +474,7 @@ class ChronosModel(nn.Module):
         modality_inputs=None,
         modality_mask=None,
         recurrent_depth=None,
+        token_mask=None,
         **kwargs,
     ):
         B, S = input_ids.shape
@@ -463,7 +487,11 @@ class ChronosModel(nn.Module):
         start_pos = cache_sequence_length(past_key_values)
         self._ensure_rope_cache(start_pos + S, input_ids.device)
 
-        hidden_states = self.dropout(self.embed_tokens(input_ids))
+        embeddings = self.embed_tokens(input_ids)
+        current = embeddings.detach() if self.config.lambda_lookahead_current else None
+        hidden_states = self.dropout(embeddings)
+        if self.config.embedding_scale != 1.0:
+            hidden_states = hidden_states * self.config.embedding_scale
         modality_states = {}
         if self.multimodal_fusion is not None:
             hidden_states, modality_states = self.multimodal_fusion(
@@ -494,10 +522,11 @@ class ChronosModel(nn.Module):
             hidden_states, presents, lookahead_source = self._forward_recurrent(
                 hidden_states, position_embeddings, past_key_values, use_cache,
                 attention_mask, available_expert_masks, depth_override=recurrent_depth,
+                token_mask=token_mask,
             )
             # Post-prelude state: earliest stable routing observation.
-            lookahead_probs = self.lookahead_router(lookahead_source.detach() if self.config.lookahead_input_detach
-                                                    else lookahead_source)
+            lookahead_probs = self.lookahead_router(
+                lookahead_source.detach() if self.config.lookahead_input_detach else lookahead_source, current)
         else:
             self.last_recurrent_state = None
             past_key_values = past_key_values or [None] * len(self.layers)
@@ -513,8 +542,8 @@ class ChronosModel(nn.Module):
                 )
                 presents.append(present)
                 if i == 0:
-                    lookahead_probs = self.lookahead_router(hidden_states.detach() if self.config.lookahead_input_detach
-                                                            else hidden_states)
+                    lookahead_probs = self.lookahead_router(
+                        hidden_states.detach() if self.config.lookahead_input_detach else hidden_states, current)
 
         hidden_states = self.norm(hidden_states)
         aux_loss = sum(
@@ -533,8 +562,8 @@ class RecurrentChronosModel(ChronosModel):
     identity-preserving and does not require tensor-key rewrites.
     """
 
-    def __init__(self, config: ChronosConfig):
-        super().__init__(config)
+    def __init__(self, config: ChronosConfig, *, lazy_experts: bool = False):
+        super().__init__(config, lazy_experts=lazy_experts)
         if int(getattr(config, "architecture_version", 2)) < 2:
             raise ValueError("RecurrentChronosModel requires architecture_version >= 2")
 
@@ -557,7 +586,7 @@ class ChronosForCausalLM(PreTrainedModel, GenerationMixin):
             return {k: None for k in v}
         return {}
 
-    def __init__(self, config: ChronosConfig = None):
+    def __init__(self, config: ChronosConfig = None, *, lazy_experts: bool = False):
         self.config = config or ChronosConfig()
         super().__init__(self.config)
         model_cls = (
@@ -565,7 +594,7 @@ class ChronosForCausalLM(PreTrainedModel, GenerationMixin):
             if int(getattr(self.config, "architecture_version", 2)) >= 2
             else ChronosModel
         )
-        self.model = model_cls(self.config)
+        self.model = model_cls(self.config, lazy_experts=lazy_experts)
         self.lm_head = nn.Linear(self.config.hidden_size, self.config.vocab_size, bias=False)
         self.last_draft_exit_kl = None
         if self.config.tie_word_embeddings:
@@ -587,6 +616,7 @@ class ChronosForCausalLM(PreTrainedModel, GenerationMixin):
         logits_dtype=None,
         segments=None,
         loss_only=False,
+        token_mask=None,
         **kwargs,
     ):
         """``logits_dtype``: dtype the logits are born in.  Defaults to FP32
@@ -603,6 +633,9 @@ class ChronosForCausalLM(PreTrainedModel, GenerationMixin):
         ``chronos_loss_term``); the full-depth pass runs last so routing and
         recurrent diagnostics describe the full model."""
         self.last_draft_exit_kl = None
+        if token_mask is None and labels is not None and self.config.recurrent_enabled:
+            from .temporal_loss import real_token_mask_torch
+            token_mask = real_token_mask_torch(labels)
         if segments is None and labels is not None and self.config.document_masking:
             from chronos.expert_clusters import SEGMENT_BOUNDARY_ID
             boundaries = input_ids.eq(SEGMENT_BOUNDARY_ID).long()
@@ -624,6 +657,7 @@ class ChronosForCausalLM(PreTrainedModel, GenerationMixin):
             modality_inputs=modality_inputs,
             modality_mask=modality_mask,
             recurrent_depth=recurrent_depth,
+            token_mask=token_mask,
         )
         slice_indices = slice(-logits_to_keep, None) if logits_to_keep > 0 else slice(None)
         if logits_dtype is None and (labels is not None or self.training):

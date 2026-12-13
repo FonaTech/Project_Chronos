@@ -132,7 +132,9 @@ def build_inference_tab(config_state: gr.State):
             register_translatable(speculative, "infer.speculative")
             register_translatable(draft_depth, "infer.draft_depth")
             register_translatable(spec_gamma, "infer.spec_gamma")
-            residency_planner = gr.Checkbox(value=True, label=t("infer.residency_planner"))
+            from chronos.lazy_experts import DEFAULT_RESIDENCY, RESIDENCY_MODES
+            residency_planner = gr.Dropdown(choices=list(RESIDENCY_MODES), value=DEFAULT_RESIDENCY,
+                                            label=t("infer.residency_planner"))
             register_translatable(residency_planner, "infer.residency_planner")
         with gr.Row():
             from chronos.lazy_experts import (

@@ -61,7 +61,10 @@ def _rotate_half(x: torch.Tensor) -> torch.Tensor:
 
 def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
     """x [B, S, nH, d] (compute dtype), cos/sin [S, d] FP32 -> x.dtype, rounded once."""
-    c, s = cos[:, None, :], sin[:, None, :]
+    # The shared table can be longer after a previous longer sequence.
+    # Cached decode supplies a view already offset to the query positions.
+    length = x.shape[1]
+    c, s = cos[:length, None, :], sin[:length, None, :]
     return (x * c + _rotate_half(x) * s).to(x.dtype)
 
 
@@ -182,6 +185,36 @@ def causal_attention(q, k, v, *, window, attention_mask, block_size, dropout_p, 
     return torch.cat(outputs, dim=2)
 
 
+class _TokenLookup(torch.autograd.Function):
+    """Round once after adding repeated-token gradients, even on CPU."""
+
+    @staticmethod
+    def forward(ctx, weight, ids):
+        ctx.save_for_backward(ids)
+        ctx.size = weight.shape
+        ctx.weight_dtype = weight.dtype
+        return F.embedding(ids, weight)
+
+    @staticmethod
+    def backward(ctx, grad):
+        ids, = ctx.saved_tensors
+        rows = grad.reshape(-1, ctx.size[-1]).float()
+        out = rows.new_zeros(ctx.size)
+        out.index_add_(0, ids.reshape(-1).long(), rows)
+        return out.to(ctx.weight_dtype), None
+
+
+class TokenEmbedding(nn.Embedding):
+    """Dense token table only. Preserve standard nn.Embedding behavior for other uses."""
+
+    def forward(self, input):
+        if (self.weight.dtype in (torch.float16, torch.bfloat16) and self.weight.requires_grad
+                and torch.is_grad_enabled() and self.padding_idx is None and self.max_norm is None
+                and not self.scale_grad_by_freq and not self.sparse):
+            return _TokenLookup.apply(self.weight, input)
+        return super().forward(input)
+
+
 def lm_head_logits(hidden: torch.Tensor, weight: torch.Tensor, logits_dtype: torch.dtype | None = None):
     """LM head whose logits are born in ``logits_dtype``.
 
@@ -191,9 +224,10 @@ def lm_head_logits(hidden: torch.Tensor, weight: torch.Tensor, logits_dtype: tor
     the logits and no extra full-size cast before cross-entropy (measured
     bf16-logit rel. error 1.4e-3 vs 1.1e-7).
     """
-    if logits_dtype is None or logits_dtype == weight.dtype:
+    if logits_dtype is None:
         return F.linear(hidden, weight)
-    return F.linear(hidden.to(logits_dtype), weight.to(logits_dtype))
+    with torch.autocast(device_type=hidden.device.type, enabled=False):
+        return F.linear(hidden.to(logits_dtype), weight.to(logits_dtype))
 
 
 def chunked_lm_loss(hidden, weight, labels, chunk_size):
@@ -201,6 +235,9 @@ def chunked_lm_loss(hidden, weight, labels, chunk_size):
     from torch.utils.checkpoint import checkpoint
     rows = hidden.reshape(-1, hidden.shape[-1])
     labels = labels.reshape(-1)
+    # Share ONE conversion so autograd sums chunk gradients in FP32 before
+    # the low-precision head receives its gradient.
+    head = weight.float()
 
     def loss_sum(h, w, targets):
         with torch.autocast(device_type=h.device.type, enabled=False):
@@ -208,7 +245,7 @@ def chunked_lm_loss(hidden, weight, labels, chunk_size):
 
     total = rows[:0].sum(dtype=torch.float32)
     for start in range(0, len(labels), chunk_size):
-        args = rows[start:start + chunk_size], weight, labels[start:start + chunk_size]
+        args = rows[start:start + chunk_size], head, labels[start:start + chunk_size]
         if torch.is_grad_enabled():
             total = total + checkpoint(loss_sum, *args, use_reentrant=False, preserve_rng_state=False)
         else:

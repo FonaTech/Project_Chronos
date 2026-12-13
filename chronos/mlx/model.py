@@ -18,10 +18,24 @@ import mlx.core as mx
 import mlx.nn as nn
 
 from chronos.mlx.attention import MLAAttentionMLX, SlidingWindowAttentionMLX
-from chronos.mlx.checkpointing import call_block
+from chronos.mlx.checkpointing import call_block, split_for_backward
 from chronos.mlx.moe import ChronosMLXMOE, FeedForwardMLX
 from chronos.mlx.recurrent import RecurrentControllerMLX, auxiliary_state
 from chronos.config_schema import resolve_recurrent_attention_mode, recurrent_cache_layout
+
+
+@mx.custom_function
+def _lookup_tokens(weight, ids):
+    """Keep the lookup in compute precision, sum repeated rows in FP32."""
+    return weight[ids]
+
+
+@_lookup_tokens.vjp
+def _lookup_backward(primals, cotangent, output):
+    weight, ids = primals
+    rows = cotangent.reshape(-1, weight.shape[-1]).astype(mx.float32)
+    grad = mx.zeros(weight.shape, mx.float32).at[ids.reshape(-1)].add(rows)
+    return grad.astype(weight.dtype), mx.zeros_like(ids)
 
 
 class RMSNormMLX(nn.Module):
@@ -55,7 +69,19 @@ class LookaheadRouterMLX(nn.Module):
         )
         self.num_experts = config.num_experts
 
-    def __call__(self, x: mx.array) -> mx.array:
+    def current(self, token_embeddings: mx.array) -> mx.array:
+        """Match the Torch head on unscaled token embeddings. No backbone gradient."""
+        units = mx.stop_gradient(token_embeddings).astype(mx.float32)
+        units = units * mx.rsqrt(mx.mean(mx.square(units), axis=-1, keepdims=True) + 1e-6)
+        hidden = self.proj.layers[1](self.proj.layers[0](units.astype(token_embeddings.dtype)))
+        groups = self.num_groups if self.layer_aware else 1
+        weight = self.proj.layers[2].weight[:groups * self.num_experts]
+        scores = (hidden @ weight.T).astype(mx.float32)
+        if self.layer_aware:
+            scores = scores.reshape(*scores.shape[:-1], groups, self.num_experts)
+        return mx.softmax(scores, axis=-1)
+
+    def __call__(self, x: mx.array, token_embeddings=None) -> mx.array:
         B, S, H = x.shape
         out = self.proj(x).astype(mx.float32)                          # [B, S, E*(K+1)]
         shape = (B, S, self.lookahead_steps + 1)
@@ -64,7 +90,10 @@ class LookaheadRouterMLX(nn.Module):
         expected = (self.lookahead_steps + 1)*self.num_experts*(self.num_groups if self.layer_aware else 1)
         if out.shape[-1] != expected:
             raise ValueError(f"MLX lookahead projection width {out.shape[-1]} != config width {expected}; load the checkpoint config with its weights")
-        return mx.softmax(out.reshape(*shape, self.num_experts), axis=-1)
+        probs = mx.softmax(out.reshape(*shape, self.num_experts), axis=-1)
+        if token_embeddings is not None:
+            probs = mx.concatenate((self.current(token_embeddings)[:, :, None, ...], probs[:, :, 1:]), axis=2)
+        return probs
 
 
 
@@ -81,7 +110,7 @@ def _recompute_block(cfg, index: int, block) -> bool:
 
 
 class ChronosMLXBlock(nn.Module):
-    def __init__(self, layer_id: int, config):
+    def __init__(self, layer_id: int, config, *, lazy_experts: bool = False):
         super().__init__()
         self.input_norm  = RMSNormMLX(config.hidden_size, eps=config.rms_norm_eps)
         self.post_norm   = RMSNormMLX(config.hidden_size, eps=config.rms_norm_eps)
@@ -98,7 +127,7 @@ class ChronosMLXBlock(nn.Module):
 
         object.__setattr__(self, "_cfg", config)
         if getattr(config, 'use_moe', True):
-            self.mlp = ChronosMLXMOE(config)
+            self.mlp = ChronosMLXMOE(config, lazy_experts=lazy_experts)
         else:
             self.mlp = FeedForwardMLX(config.hidden_size, config.intermediate_size)
 
@@ -117,16 +146,22 @@ class ChronosMLXBlock(nn.Module):
         new_cache, shared = cache, None
         if not latent_only:
             extra = {}
-            if self.training and return_shared_kv and isinstance(self.self_attn, MLAAttentionMLX):
-                extra["share_projected"] = not self._cfg.activation_checkpointing
-            out = self.self_attn(self.input_norm(x), mask=mask, cache=cache,
+            if return_shared_kv and isinstance(self.self_attn, MLAAttentionMLX):
+                # One expanded view for the current layer only. Training
+                # also shares the projection adjoint during checkpoint replay.
+                extra["share_projected"] = self.training or (
+                    getattr(self._cfg, "recurrent_order", "layer") == "layer"
+                    and not getattr(self._cfg, "mla_upproj_recompute", False))
+            residual, attn_input = split_for_backward(x, self.training)
+            out = self.self_attn(self.input_norm(attn_input), mask=mask, cache=cache,
                                  kv_override=kv_override, return_shared_kv=return_shared_kv, segments=segments, **extra)
             if return_shared_kv:
                 h, new_cache, shared = out
             else:
                 h, new_cache = out
-            x = x + h
-        mlp_in = self.post_norm(x)
+            x = residual + h
+        x, mlp_input = split_for_backward(x, self.training)
+        mlp_in = self.post_norm(mlp_input)
         # recompute_scope="mlp": only the FFN/MoE is a recomputed region.
         sub = (self.training and cache is None and getattr(self._cfg, "recompute_scope", "block") == "mlp"
             and bool(getattr(self._cfg, "activation_checkpointing", False)))
@@ -150,7 +185,7 @@ class ChronosMLXModel(nn.Module):
     Cache: list of per-layer attention caches (passed back in, None at start).
     """
 
-    def __init__(self, config):
+    def __init__(self, config, *, lazy_experts: bool = False):
         super().__init__()
         # Kernel-level bound on MLX's free-buffer cache (min(RAM/8, 16 GiB)),
         # applied once per process before any weight is allocated; a caller
@@ -167,7 +202,7 @@ class ChronosMLXModel(nn.Module):
         object.__setattr__(self, "last_modality_states", {})
         self.dropout = nn.Dropout(config.dropout)
         self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
-        self.layers = [ChronosMLXBlock(i, config)
+        self.layers = [ChronosMLXBlock(i, config, lazy_experts=lazy_experts)
                        for i in range(config.num_hidden_layers)]
         self.norm = RMSNormMLX(config.hidden_size, eps=config.rms_norm_eps)
         self.lm_head = None if config.tie_word_embeddings else nn.Linear(config.hidden_size, config.vocab_size, bias=False)
@@ -186,6 +221,8 @@ class ChronosMLXModel(nn.Module):
         modality_mask=None,                 # [B] or [B, 2] (image, audio) presence
         return_hidden: bool = False,       # skip the LM head (chunked losses)
         segments=None,        # [B, S] document ids: attention stays in a document
+        logits_to_keep: int = 0,
+        token_mask=None,  # real input tokens, including prompts, for recurrent penalties
     ):
         """``segments`` ``[B, S]`` (non-decreasing document ids of a packed row,
         as ``chronos.expert_clusters.segment_ids`` gives) keeps every attention
@@ -197,10 +234,15 @@ class ChronosMLXModel(nn.Module):
         without the LM head, so a loss never materializes [B,S,V] logits
         (``chronos.mlx.chunked_ce``).
 
+        A positive ``logits_to_keep`` projects only the last N tokens. All
+        positions still participate in attention, lookahead and KV writes.
+
         ``logits_dtype=mx.float32`` makes the logits FP32 at birth: the
         final hidden [B,S,H] and the head [V,H] are upcast (H/V the size of
         the logits) instead of rounding logits to the compute dtype and
         casting the large [B,S,V] tensor afterwards."""
+        if logits_to_keep < 0:
+            raise ValueError("logits_to_keep must be non-negative")
         if segments is not None:
             segments = mx.stop_gradient(mx.array(segments).astype(mx.int32))
         moes = [layer.mlp for layer in self.layers if isinstance(layer.mlp, ChronosMLXMOE)]
@@ -209,15 +251,24 @@ class ChronosMLXModel(nn.Module):
             moe.open_pack_scope()
         try:
             return self._forward(input_ids, cache, available_expert_masks, logits_dtype, recurrent_depth,
-                                 modality_inputs, modality_mask, return_hidden, segments)
+                                 modality_inputs, modality_mask, return_hidden, segments, logits_to_keep, token_mask)
         finally:
             for moe in moes:
                 moe.close_pack_scope()
 
     def _forward(self, input_ids, cache, available_expert_masks, logits_dtype, depth_override=None,
-                 modality_inputs=None, modality_mask=None, return_hidden=False, segments=None):
+                 modality_inputs=None, modality_mask=None, return_hidden=False, segments=None, logits_to_keep=0,
+                 token_mask=None):
         B, S = input_ids.shape
-        x = self.dropout(self.embed_tokens(input_ids))   # [B, S, H]
+        table = self.embed_tokens.weight
+        if self.training and table.dtype in (mx.bfloat16, mx.float16):
+            x = _lookup_tokens(table, input_ids)
+        else:
+            x = self.embed_tokens(input_ids)
+        current = mx.stop_gradient(x) if getattr(self.config, "lambda_lookahead_current", 0) else None
+        x = self.dropout(x)
+        if self.config.embedding_scale != 1.0:
+            x = x * self.config.embedding_scale
         object.__setattr__(self, "last_modality_states", {})
         if self.multimodal_fusion is not None:
             x, states = self.multimodal_fusion(x, modality_inputs, modality_mask)
@@ -272,7 +323,7 @@ class ChronosMLXModel(nn.Module):
                 x, new_caches[i] = run(i, x)
             # Lookahead observes the post-prelude state (Torch parity).
             lookahead_probs = self.lookahead_router(
-                mx.stop_gradient(x) if getattr(cfg, "lookahead_input_detach", False) else x)
+                mx.stop_gradient(x) if getattr(cfg, "lookahead_input_detach", False) else x, current)
             # MLX always returns a cache, so per_iteration (one slot per
             # iteration) never exits early; shared_first/first_only may.
             allow_exit = mode != "per_iteration"
@@ -290,7 +341,8 @@ class ChronosMLXModel(nn.Module):
                 tk = {"top_k": later_k} if later_k and step > 0 else {}
                 conditioned = controller.condition(x, step, group)
                 slot = layout.slot(i, step)
-                if mode == "per_iteration":
+                # A group without later readers never needs a shared training view.
+                if mode == "per_iteration" or (step == 0 and (depth == 1 or (later_g and group >= later_g))):
                     refined, new_caches[slot] = run(i, conditioned, slot, **tk)
                 elif mode == "first_only":
                     refined, candidate = run(i, conditioned, slot, latent_only=step > 0, **tk)
@@ -321,7 +373,8 @@ class ChronosMLXModel(nn.Module):
                 return False
             
             def finish(states, halts, exited, x):
-                mixed, state = auxiliary_state(states, halts, cfg.min_recurrent_depth, cfg.halting_threshold)
+                mixed, state = auxiliary_state(states, halts, cfg.min_recurrent_depth, cfg.halting_threshold,
+                                               token_mask=token_mask, fp32_mix=cfg.recurrent_accumulation == "float32")
                 if adaptive:
                     x = mixed
                 else:
@@ -380,11 +433,13 @@ class ChronosMLXModel(nn.Module):
                 new_caches.append(candidate)
                 if i == 0:
                     lookahead_probs = self.lookahead_router(
-                        mx.stop_gradient(x) if getattr(cfg, "lookahead_input_detach", False) else x)
+                        mx.stop_gradient(x) if getattr(cfg, "lookahead_input_detach", False) else x, current)
 
         x = self.norm(x)
         if return_hidden:
             return x, lookahead_probs, new_caches
+        if logits_to_keep:
+            x = x[:, -logits_to_keep:, :]
         head = self.head_weight()
         if logits_dtype is not None and logits_dtype != head.dtype:
             logits = x.astype(logits_dtype) @ head.astype(logits_dtype).T
@@ -397,7 +452,8 @@ class ChronosMLXModel(nn.Module):
         return self.embed_tokens.weight if self.lm_head is None else self.lm_head.weight
 
     @staticmethod
-    def from_chronos_pytorch(pt_model, config, include_experts: bool = True, dtype: str | None = None):
+    def from_chronos_pytorch(pt_model, config, include_experts: bool = True, dtype: str | None = None,
+                            *, lazy_experts: bool = False):
         """
         Convert a trained PyTorch ChronosForCausalLM to ChronosMLXModel.
 
@@ -406,7 +462,9 @@ class ChronosMLXModel(nn.Module):
         (BF16 crosses bit-exactly).  ``None`` keeps the legacy FP32 load.
         """
         from chronos.precision import torch_to_mx
-        mlx_model = ChronosMLXModel(config)
+        if lazy_experts and include_experts:
+            raise ValueError("lazy_experts requires include_experts=False")
+        mlx_model = ChronosMLXModel(config, lazy_experts=lazy_experts)
         target = dtype or "float32"
 
         def _to_mx(pt_tensor):

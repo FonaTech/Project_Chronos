@@ -64,17 +64,29 @@ def _join(spec, arrays):
 
 
 def _side_get(model) -> dict:
+    def dispatch(m):
+        indices = list(m._iteration_topk_indices)
+        # MLX may reject duplicate output nodes, including reshapes of a
+        # shared dispatch. Reconstruct exact reuses from the first selection.
+        shared = m._shared_topk_idx is not None
+        if shared and indices:
+            indices = [indices[0]] + [None if x.shape == indices[0].shape else x for x in indices[1:]]
+        return [list(m._iteration_router_probs), indices, shared, list(m._iteration_cluster_probs)]
+
     return {"model": {k: getattr(model, k, None) for k in _MODEL_SIDE},
-            "moe": [[m._last_router_probs, list(m._iteration_router_probs), m._shared_topk_idx] for m in _moes(model)]}
+            "moe": [dispatch(m) for m in _moes(model)]}
 
 
 def _side_set(model, side: dict) -> None:
     for k, v in side["model"].items():
         object.__setattr__(model, k, v)
-    for m, (last, probs, topk) in zip(_moes(model), side["moe"]):
-        object.__setattr__(m, "_last_router_probs", last)
+    for m, (probs, indices, shared, clusters) in zip(_moes(model), side["moe"]):
+        object.__setattr__(m, "_last_router_probs", probs[-1] if probs else None)
         object.__setattr__(m, "_iteration_router_probs", list(probs))
+        topk = indices[0].reshape(-1, indices[0].shape[-1]) if shared and indices else None
         object.__setattr__(m, "_shared_topk_idx", topk)
+        object.__setattr__(m, "_iteration_topk_indices", [indices[0] if i is None else i for i in indices])
+        object.__setattr__(m, "_iteration_cluster_probs", list(clusters))
 
 
 def _state_slots(node, out: list) -> list:

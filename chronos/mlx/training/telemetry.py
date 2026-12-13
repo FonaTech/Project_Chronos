@@ -162,7 +162,8 @@ def routing_snapshot(model, counts=None) -> dict | None:
     top_k = int(model.config.num_experts_per_tok)
     if counts is not None and counts.load is not None and counts.tokens > 0:
         n = float(counts.tokens)
-        load, importance, entropy = counts.load / (n * top_k), counts.importance / n, counts.entropy / n
+        load = counts.load / mx.maximum(counts.load.sum(-1, keepdims=True), 1.0)
+        importance, entropy = counts.importance / n, counts.entropy / n
         E = int(load.shape[-1])
         if len(labels) != int(load.shape[0]):
             labels = [f"V{v}" for v in range(int(load.shape[0]))]
@@ -173,8 +174,13 @@ def routing_snapshot(model, counts=None) -> dict | None:
         router = mx.stack(probs, axis=2)                                  # [B, S, V, E]
         E, V = router.shape[-1], router.shape[2]
         flat = router.reshape(-1, V, E).astype(mx.float32)
-        top = mx.argpartition(-flat, kth=top_k - 1, axis=-1)[..., :top_k]
-        load = (top[..., None] == mx.arange(E)).astype(mx.float32).sum(-2).mean(0) / top_k
+        from chronos.mlx.training.trainer import _dispatch_mask
+        selected = _dispatch_mask(model, router)
+        if selected is None:
+            top = mx.argpartition(-flat, kth=top_k - 1, axis=-1)[..., :top_k]
+            selected = (top[..., None] == mx.arange(E)).any(-2)
+        count = selected.reshape(-1, V, E).astype(mx.float32).sum(0)
+        load = count / mx.maximum(count.sum(-1, keepdims=True), 1.0)
         importance = flat.mean(0)
         entropy = -(flat * mx.log(mx.maximum(flat, 1e-9))).sum(-1).mean(0)
         source = "last micro-batch of the step"

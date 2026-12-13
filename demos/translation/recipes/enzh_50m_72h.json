@@ -1,4 +1,5 @@
 {
+  "_runner": "chronos-translate run",
   "run_dir": "../../../runs/enzh_50m_v1",
   "shards_dir": "../../../Translation Training Data/shards_v1",
   "tokenizer_dir": "../../../Translation Training Data/tokenizer_v1",

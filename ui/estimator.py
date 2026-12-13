@@ -43,7 +43,7 @@ class ArchConfig:
     max_position_embeddings: int = 2048
     lookahead_steps: int = 2
     kv_latent_dim: int = 64
-    rope_dim: int = 32
+    rope_dim: Optional[int] = None
     sliding_window_size: int = 2048
     use_hybrid_attention: bool = True
     tie_word_embeddings: bool = True
@@ -55,12 +55,25 @@ class ArchConfig:
     architecture_version: int = 2
     recurrent_attention_mode: Optional[str] = None
     recurrent_depth: int = 1
+    recurrent_later_topk: int = 0
+    recurrent_later_groups: int = 0
+    router_scope: str = "per_iteration"
+    kv_cache_dtype: str = "auto"
+    kv_quant_group_size: int = 32
+    mla_cache_rope: bool = False
     prelude_layers: int = 0
     coda_layers: int = 0
     min_recurrent_depth: int = 1
     training_paging: bool = False
     optimizer_paging: bool = False
     resident_experts: Optional[int] = None
+    max_resident_experts: Optional[int] = None
+    ram_budget_mb: Optional[float] = None
+    page_size_mb: int = 64
+    ram_load_ratio: float = 1.0
+    offload_working_set_experts: Optional[int] = None
+    observed_active_experts: Optional[int] = None
+    recommended_working_set_experts: Optional[int] = None
     modalities: tuple[str, ...] = ()
     image_size: int = 224
     max_image_tokens: int = 196
@@ -76,7 +89,8 @@ class ArchConfig:
     def from_config(cls, source):
         raw = dict(source) if isinstance(source, dict) else vars(source)
         values = {f.name: raw[f.name] for f in fields(cls) if f.name in raw}
-        values["resident_experts"] = raw.get("offload_working_set_experts", raw.get("resident_experts"))
+        if "infer.ram_load_ratio" in raw:
+            values["ram_load_ratio"] = raw["infer.ram_load_ratio"]
         return cls(**values)
 
     @property
@@ -87,6 +101,12 @@ class ArchConfig:
     @property
     def executed_depth(self):
         return self.max_inference_depth if self.recurrent_enabled and self.recurrent_depth > 1 else 1
+
+    @property
+    def virtual_layers(self):
+        from chronos.config_schema import recurrent_dispatch_budget
+        later, _, _ = recurrent_dispatch_budget(self, self.executed_depth)
+        return self.num_hidden_layers + later * (self.executed_depth - 1)
 
 
 def _attn_params(cfg: ArchConfig, layer: int = 0) -> int:
@@ -143,9 +163,11 @@ def active_param_bounds(cfg: ArchConfig) -> tuple[int, int]:
         base -= parts["recurrent_controller"]
     if not cfg.use_moe:
         return base, base
-    k, e = cfg.num_experts_per_tok, cfg.num_experts
+    from chronos.config_schema import recurrent_dispatch_budget
+    k = cfg.num_experts_per_tok
     low = base + cfg.num_hidden_layers*k*_expert_params(cfg)
-    extra = cfg.recurrent_groups*(min(e, k*cfg.executed_depth)-k)*_expert_params(cfg)
+    _, _, additional = recurrent_dispatch_budget(cfg, cfg.executed_depth)
+    extra = additional * _expert_params(cfg)
     return low, low + extra
 
 
@@ -158,11 +180,13 @@ def compute_params(cfg: ArchConfig) -> int:
     """Weight-use count, including repeats; NOT FLOPs or unique storage."""
     work = active_params(cfg)
     repeats = cfg.executed_depth - 1
+    from chronos.config_schema import recurrent_dispatch_budget
+    later, later_k, _ = recurrent_dispatch_budget(cfg, cfg.executed_depth)
     h = cfg.hidden_size
-    ffn = ((cfg.num_experts_per_tok + cfg.num_shared_experts)*_expert_params(cfg) + h*cfg.num_experts
+    ffn = ((later_k + cfg.num_shared_experts)*_expert_params(cfg) + h*cfg.num_experts
            if cfg.use_moe else 3*h*cfg.intermediate_size)
     mode = cfg.attention_mode
-    for layer in range(cfg.prelude_layers, cfg.prelude_layers + cfg.recurrent_groups):
+    for layer in range(cfg.prelude_layers, cfg.prelude_layers + later):
         if mode == "first_only":
             attn = 0                                   # latent-only middle iterations
         elif mode == "shared_first":                   # fresh Q and output projection, iteration-0 K/V
@@ -174,15 +198,29 @@ def compute_params(cfg: ArchConfig) -> int:
 
 
 def kv_cache_bytes(cfg: ArchConfig, seq_len: int = 1024, batch_size: int = 1) -> int:
-    """Persistent cache only; MLA stores c_kv, sliding layers store K and V."""
+    """Persistent tensors, including cached RoPE keys and per-group int8 scales."""
+    from chronos.config_schema import recurrent_cache_layout
+    layout = recurrent_cache_layout(cfg, cfg.executed_depth)
+
+    def vector_bytes(width):
+        if cfg.kv_cache_dtype == "int8":
+            group = cfg.kv_quant_group_size or 32
+            scales = width // group if width % group == 0 else 1
+            return width + 4 * scales
+        return width * DTYPE_BYTES.get(cfg.dtype, 4)
+
     size = 0
-    for layer in range(cfg.num_hidden_layers):
+    for slot in range(layout.num_slots):
+        layer = layout.physical_layer(slot)
         if cfg.use_hybrid_attention and layer % 2 == 0:
-            size += seq_len*cfg.kv_latent_dim
+            size += seq_len * vector_bytes(cfg.kv_latent_dim)
+            if cfg.mla_cache_rope:
+                rope = max(1, min(cfg.rope_dim, cfg.head_dim - 1))
+                size += seq_len * cfg.num_key_value_heads * vector_bytes(rope)
         else:
             length = min(seq_len, cfg.sliding_window_size) if cfg.use_hybrid_attention else seq_len
-            size += length*2*cfg.num_key_value_heads*cfg.head_dim
-    return int(size*batch_size*DTYPE_BYTES.get(cfg.dtype, 4))
+            size += length * 2 * cfg.num_key_value_heads * vector_bytes(cfg.head_dim)
+    return int(size * batch_size)
 
 
 def memory_footprint(cfg: ArchConfig, seq_len: int = 1024) -> Dict[str, float]:
@@ -195,14 +233,26 @@ def memory_footprint(cfg: ArchConfig, seq_len: int = 1024) -> Dict[str, float]:
     parts = parameter_breakdown(cfg)
     total = sum(parts.values())
     base = total - parts["routed_experts"]
-    resident = cfg.resident_experts
-    if resident is None:
-        resident = max(cfg.num_experts_per_tok, cfg.num_experts // 2)
-    resident = max(0, min(cfg.num_experts, int(resident)))
-    resident_params = cfg.num_hidden_layers*resident*_expert_params(cfg) if cfg.use_moe else 0
+    from chronos.config_schema import expert_budget_pages
+    from chronos.lazy_experts import expert_budget
+    per_page = cfg.num_hidden_layers * _expert_params(cfg) if cfg.use_moe else 0
+    page_bytes = per_page * byte_width
+    fast_cap, ram_cap = expert_budget_pages(cfg, page_bytes)
+    requested = cfg.resident_experts
+    if requested is None:
+        requested = expert_budget(cfg, cfg.ram_load_ratio)["effective_expert_budget"]
+    warm = max(1, min(cfg.num_experts, ram_cap or cfg.num_experts, int(requested))) if per_page else 0
+    resident = min(warm, fast_cap or warm)
+    resident_params = resident * per_page
     resident_weights = (base + resident_params)*byte_width
     cold = (parts["routed_experts"] - resident_params)*byte_width
     kv = kv_cache_bytes(cfg, seq_len)
+    # Both mixed-precision trainers accumulate gradients in FP32. MLX keeps
+    # compute weights and gradients even with the optimizer paged to disk.
+    master_width = 4 if byte_width < 4 else 0
+    state_width = 8 + master_width
+    dense_training = total * (byte_width + 4 + state_width)
+    paged = parts["routed_experts"] if cfg.optimizer_paging or cfg.training_paging else 0
     return {
         "total_bytes": total*byte_width, "active_bytes": active_params(cfg)*byte_width,
         "active_params": active_params(cfg), "compute_params": compute_params(cfg),
@@ -210,14 +260,21 @@ def memory_footprint(cfg: ArchConfig, seq_len: int = 1024) -> Dict[str, float]:
         "resident_weight_bytes": resident_weights, "resident_experts_per_layer": resident,
         "cold_bytes": cold, "kv_cache_bytes": kv,
         "vram_estimate_bytes": resident_weights + kv,
-        "ram_estimate_bytes": resident_params*byte_width,  # example one warm working set
+        "ram_estimate_bytes": warm * page_bytes,
+        "warm_expert_pages": warm, "expert_page_bytes": page_bytes,
+        "unified_inference_bytes": base * byte_width + warm * page_bytes + kv,
+        "ram_budget_below_page": bool(cfg.ram_budget_mb and cfg.ram_budget_mb * 2**20 < page_bytes),
         "ssd_estimate_bytes": parts["routed_experts"]*byte_width,
-        "optimizer_bytes": total*8, "gradient_bytes": total*byte_width,
-        "training_state_bytes": total*(2*byte_width + 8),
-        "mlx_master_weight_bytes": total*4 if byte_width < 4 else 0,
+        "optimizer_bytes": total*8, "gradient_bytes": total*4,
+        "training_state_bytes": dense_training,
+        "mlx_master_weight_bytes": total * master_width,
         "mlx_accumulated_gradient_bytes": total*4,
-        "mlx_training_state_bytes": total*(byte_width + 4 + 8 + (4 if byte_width < 4 else 0)),
-        "paged_optimizer_bytes": parts["routed_experts"]*8 if cfg.optimizer_paging else 0,
+        "mlx_training_state_bytes": dense_training,
+        "paged_optimizer_bytes": paged * 8,
+        "mlx_resident_optimizer_bytes": (total - paged) * state_width,
+        "mlx_resident_training_bytes": dense_training - paged * state_width,
+        "mlx_paged_bytes_per_update": paged * state_width,
+        "mlx_page_payload_limit": min(paged * state_width, max(1, int(cfg.page_size_mb)) << 20),
         "modality_encoder_bytes": (parts["image_encoder"] + parts["audio_encoder"] + parts["modality_fusion"])*byte_width,
     }
 

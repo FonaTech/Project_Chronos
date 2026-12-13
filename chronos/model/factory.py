@@ -47,9 +47,13 @@ def count_parameters(config_kwargs: dict) -> dict:
             moe_layers += 1
             per_expert = sum(p.numel() for p in module.experts[0].parameters())
             routed += per_expert * len(module.experts)
-    k, E = int(cfg.num_experts_per_tok), int(cfg.num_experts)
+    k = int(cfg.num_experts_per_tok)
     active = total - routed + moe_layers * k * per_expert
-    union_extra = int(cfg.recurrent_groups) * (min(E, k * int(cfg.recurrent_depth)) - k) * per_expert
+    if not cfg.recurrent_enabled or cfg.recurrent_depth <= 1:
+        active -= sum(p.numel() for p in model.model.recurrent_controller.parameters())
+    from chronos.config_schema import recurrent_dispatch_budget
+    _, _, additional = recurrent_dispatch_budget(cfg, cfg.max_inference_depth)
+    union_extra = additional * per_expert
     return {"total": total, "active": active, "active_union_upper": active + union_extra,
             "embedding": int(model.model.embed_tokens.weight.numel()), "per_expert": per_expert,
             "virtual_layers": int(cfg.virtual_num_hidden_layers)}

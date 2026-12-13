@@ -81,6 +81,7 @@ class RecurrentController(nn.Module):
         self.epsilon = float(config.halting_epsilon)
         self.dt_min = float(config.recurrent_dt_min)
         self.dt_max = float(config.recurrent_dt_max)
+        self.fp32_mix = getattr(config, "recurrent_accumulation", "float32") == "float32"
         self.dt_param = str(getattr(config, "recurrent_dt_param", "clamp"))
 
         self.loop_embeddings = nn.Parameter(torch.zeros(depth, hidden))
@@ -119,6 +120,9 @@ class RecurrentController(nn.Module):
         The curriculum increases its ceiling linearly after warmup; the
         default zero jitter retains the legacy maximum-depth training graph.
         """
+        pinned = getattr(self, "_step_depth", None)
+        if training and pinned is not None:
+            return pinned
         ceiling = int(config.recurrent_depth if training else config.max_inference_depth)
         if not training or str(getattr(config, "recurrent_strategy", "fixed")) == "fixed":
             return ceiling
@@ -140,11 +144,28 @@ class RecurrentController(nn.Module):
         return hidden + self.loop_embeddings[depth_idx][None, None, :] + self.group_embeddings[group][None, None, :]
 
     def step_size(self, group: int) -> torch.Tensor:
+        raw = self.step_sizes[group]
+        if self.fp32_mix and raw.dtype in (torch.float16, torch.bfloat16):
+            raw = raw.float()
+        if self.dt_min == self.dt_max:
+            # A fixed interval has zero derivative even at its only point.
+            return raw * 0 + self.dt_min
         if self.dt_param == "sigmoid":
-            return self.dt_min + (self.dt_max - self.dt_min) * torch.sigmoid(self.step_sizes[group])
-        return self.step_sizes[group].clamp(self.dt_min, self.dt_max)
+            return self.dt_min + (self.dt_max - self.dt_min) * torch.sigmoid(raw)
+        # Choose the interior derivative at either endpoint explicitly.
+        # torch.clamp's choice at equality varies across PyTorch releases.
+        inside = (raw >= self.dt_min) & (raw <= self.dt_max)
+        return torch.where(inside, raw, raw.detach().clamp(self.dt_min, self.dt_max))
 
     def contract(self, before: torch.Tensor, after: torch.Tensor, group: int) -> torch.Tensor:
+        if self.fp32_mix:
+            if self.dt_min == self.dt_max == 1.0:
+                return after
+            # Subtracting two low-precision states loses the smaller
+            # endpoint before the update. Round the weighted sum once.
+            dtype = torch.float32 if after.dtype in (torch.float16, torch.bfloat16) else after.dtype
+            dt = self.step_size(group).to(dtype)
+            return (before.to(dtype) * (1 - dt) + after.to(dtype) * dt).to(after.dtype)
         dt = self.step_size(group).to(dtype=after.dtype)
         return before + dt * (after - before)
 
@@ -160,6 +181,8 @@ def recurrent_auxiliary_state(
     *,
     min_depth: int,
     threshold: float,
+    token_mask: torch.Tensor | None = None,
+    fp32_mix: bool = True,
 ) -> tuple[torch.Tensor, RecurrentDepthState]:
     """ACT-style state mixture plus differentiable recurrence diagnostics."""
     if not states:
@@ -187,9 +210,9 @@ def recurrent_auxiliary_state(
     # Draft forwards (depth override) may stop before ``min_depth``; the last
     # executed state must still receive the remaining mass, never zero.
     min_depth = min(int(min_depth), len(states))
-    cumulative = halt_probs[0].new_zeros(halt_probs[0].shape)
+    cumulative = torch.zeros_like(halt_probs[0], dtype=torch.float32)
     halted = torch.zeros_like(cumulative, dtype=torch.bool)
-    mixed = torch.zeros_like(states[0])
+    mixed = torch.zeros_like(states[0], dtype=torch.float32 if fp32_mix else states[0].dtype)
     depth_used = torch.zeros_like(cumulative)
     accumulated = []
     for idx, (state, prob) in enumerate(zip(states, halt_probs)):
@@ -200,14 +223,14 @@ def recurrent_auxiliary_state(
             weight = torch.where(halted, torch.zeros_like(prob), 1.0 - cumulative)
         else:
             active = ~halted
-            clipped = prob.float().clamp(0.0, 1.0).to(prob.dtype)
+            clipped = prob.float().clamp(0.0, 1.0)
             new_halt = active & ((cumulative + clipped) >= target)
             weight = torch.where(new_halt, 1.0 - cumulative, clipped)
             weight = torch.where(active, weight, torch.zeros_like(weight))
             halted = halted | new_halt
         weight = weight.clamp_min(0.0)
         cumulative = (cumulative + weight).clamp(0.0, 1.0)
-        mixed = mixed + state * weight.to(state.dtype).unsqueeze(-1)
+        mixed = mixed + state.to(mixed.dtype) * weight.to(mixed.dtype).unsqueeze(-1)
         depth_used = depth_used + weight * float(step)
         accumulated.append(cumulative)
 
@@ -216,33 +239,43 @@ def recurrent_auxiliary_state(
     # semi-gradient of mean((s_i - stop_grad(s_D))**2) points toward larger w.
     # Use a symmetric depth-consistency objective, differentiating both ends.
     # The legacy distill_loss/config name is retained for checkpoint compatibility.
-    final = states[-1].float()
-    distill = torch.stack([
-        (s.float() - final).pow(2).mean() for s in states[:-1]
-    ]).mean()
+    mask = None if token_mask is None else token_mask.to(device=states[0].device, dtype=torch.float32)
+
+    def token_mean(values):
+        if mask is None:
+            return values.mean()
+        if values.ndim == 3:
+            values = values.mean(dim=-1)
+        return (values * mask).sum() / mask.sum().clamp_min(1)
+
+    # Take differences after the upcast, including the second differences.
+    trajectory = [s.float() for s in states]
+    deltas = [b - a for a, b in zip(trajectory, trajectory[1:])]
+    distill = torch.stack([token_mean((s - trajectory[-1]).square()) for s in trajectory[:-1]]).mean()
     if len(states) >= 3:
-        deltas = [states[i] - states[i - 1] for i in range(1, len(states))]
         stability = torch.stack([
-            (deltas[i] - deltas[i - 1]).float().pow(2).mean()
+            token_mean((deltas[i] - deltas[i - 1]).square())
             for i in range(1, len(deltas))
         ]).mean()
     else:
         stability = states[0].new_zeros(())
     # ACT remainder already integrates expected depth. Subtract one so a
     # mandatory first pass has zero penalty and depth=1 is v1-equivalent.
-    ponder = (depth_used.float() - 1.0).clamp_min(0.0).mean()
+    ponder = token_mean((depth_used - 1.0).clamp_min(0.0))
     # Public state reports accumulated halt mass rather than raw logits.  This
     # is the quantity used by ACT/recurrent-depth monitors and makes the
     # contract explicit: the last recurrent pass is always fully halted.
     reported_halts = list(accumulated)
     reported_halts[-1] = torch.ones_like(reported_halts[-1])
     # Relative step norm; this does not establish a contractive mapping.
-    contraction = torch.stack([
-        (states[i] - states[i - 1]).float().pow(2).mean().clamp_min(1e-12).sqrt()
-        / states[i - 1].float().pow(2).mean().clamp_min(1e-12).sqrt()
-        for i in range(1, len(states))
-    ]).mean() if len(states) > 1 else states[0].new_zeros(())
-    return mixed, RecurrentDepthState(
+    # A zero update has zero relative norm, also on a fully masked batch.
+    def relative(delta, state):
+        ms = token_mean(delta.square())
+        rms = torch.where(ms > 0, ms.clamp_min(1e-30).sqrt(), 0.0)
+        return rms / token_mean(state.square()).clamp_min(1e-12).sqrt()
+
+    contraction = torch.stack([relative(d, s) for d, s in zip(deltas, trajectory)]).mean()
+    return mixed.to(states[0].dtype), RecurrentDepthState(
         halting_probs=torch.stack(reported_halts, dim=-1),
         ponder_cost=ponder,
         depth_used=depth_used,

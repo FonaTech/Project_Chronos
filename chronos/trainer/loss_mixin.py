@@ -34,6 +34,7 @@ from chronos.model.temporal_loss import (
     lookahead_supervision_loss,
     lookahead_topk_hit_loss,
     lookahead_union_loss,
+    real_token_mask_torch,
     router_locality_loss,
     router_offload_metrics,
     segment_cluster_loss,
@@ -65,16 +66,6 @@ def collect_router_probs(model, *, with_grad: bool = False) -> Optional[torch.Te
     return torch.stack(probs, dim=2)
 
 
-def real_token_mask_torch(labels: torch.Tensor) -> torch.Tensor:
-    """``[B, S]`` bool real-token mask of a right-padded batch (HF labels: the
-    loss shifts).  A row's real tokens end at its last supervised label; later
-    positions are padding.  Prompt tokens stay real.  Same rule as the MLX
-    ``trainer.real_token_mask(labels)``."""
-    pos = torch.arange(labels.shape[1], device=labels.device)
-    last = torch.where(labels != -100, pos[None, :], torch.full_like(labels, -1)).max(dim=1).values
-    return pos[None, :] <= last[:, None]
-
-
 def cluster_membership_tensor(config, device=None) -> torch.Tensor:
     """``[E, C]`` one-hot of ``chronos.expert_clusters.training_clusters(config)``."""
     from chronos.expert_clusters import cluster_membership, training_clusters
@@ -99,7 +90,88 @@ def collect_iteration_router_probs(model, *, with_grad: bool = False) -> Optiona
     return torch.stack(probs, dim=2)
 
 
-def cluster_source_probs(model, config, router_4d: torch.Tensor) -> torch.Tensor:
+def page_budget_loss(scores, ids, budget, history, mask=None, documents=None):
+    """Align first dispatches to a small union of physical page ids.
+
+    Each layer votes once per selected id. Mean confidence breaks ties and
+    the last token in the same document supplies an optional prior. The
+    discrete set is detached. Penalize a layer only when its strongest
+    outside expert is within 0.1 log units of its kth inside expert.
+    """
+    scores = scores.float()
+    e, k = scores.size(-1), ids.size(-1)
+    budget = budget or min(e, 2 * k)
+    if budget >= e:
+        return scores.sum() * 0
+    with torch.no_grad():
+        votes = torch.zeros_like(scores).scatter_(-1, ids.long(), 1.).sum(dim=2)
+        rank = votes + .5 * scores.mean(dim=2)
+        if history and rank.size(1) > 1:
+            last = rank[:, :-1]
+            if mask is not None:
+                last = last * (mask[:, :-1] * mask[:, 1:])[..., None]
+            if documents is not None:
+                last = last * documents[:, :-1].eq(documents[:, 1:])[..., None]
+            rank = rank + history * torch.cat((torch.zeros_like(rank[:, :1]), last), dim=1)
+        chosen = rank.topk(budget, dim=-1).indices
+        hot = torch.zeros_like(rank, dtype=torch.bool).scatter_(-1, chosen, True).unsqueeze(2)
+        kth = scores.masked_fill(~hot, -1.).topk(k, dim=-1).indices[..., -1:]
+    floor = scores.gather(-1, kth).squeeze(-1)
+    outside = scores.masked_fill(hot, -1.).amax(dim=-1)
+    gap = outside.clamp_min(1e-12).log() - floor.clamp_min(1e-12).log() + .1
+    loss = torch.relu(gap).mean(dim=2)
+    if mask is None:
+        return loss.mean()
+    return (loss * mask).sum() / mask.float().sum().clamp_min(1)
+
+
+def current_route_loss(model, prediction, config, mask):
+    """Predict physical page requests from the sampled token, before the prelude.
+
+    Each physical layer contributes equally. Prelude and coda share the nearest
+    recurrent head. Use executed ids so ties and restricted routes are exact.
+    """
+    current = prediction[:, :, 0].float()
+    losses = []
+    for layer_id, layer in enumerate(model.model.layers):
+        indices = getattr(getattr(layer, "mlp", None), "iteration_topk_indices", ())
+        if not indices:
+            continue
+        head = current
+        if current.ndim == 4:
+            group = max(0, min(layer_id - config.prelude_layers, current.size(2) - 1))
+            head = current[:, :, group]
+        p = head.gather(-1, indices[0].long())
+        losses.append(-p.clamp_min(1e-9).log().mean(-1))
+    if not losses:
+        return current.sum() * 0
+    loss = torch.stack(losses).mean(0)
+    if mask is None:
+        return loss.mean()
+    return (loss * mask).sum() / mask.float().sum().clamp_min(1)
+
+
+def collect_dispatch_mask(model, router_4d: torch.Tensor) -> Optional[torch.Tensor]:
+    """Actual selected experts in the same virtual-layer order as router_4d.
+
+    Top-k of the current softmax need not be the executed route. Shared
+    routing can only re-score the first set and later steps can reduce k.
+    """
+    ids = [
+        index for layer in model.model.layers
+        for index in getattr(getattr(layer, "mlp", None), "iteration_topk_indices", ())
+    ]
+    if not ids:  # External models may supply only probabilities.
+        return None
+    if len(ids) != router_4d.size(2):
+        raise ValueError("route ids and router probabilities describe different dispatches")
+    selected = torch.zeros_like(router_4d, dtype=torch.bool)
+    for group, idx in enumerate(ids):
+        selected[:, :, group].scatter_(-1, idx, True)
+    return selected
+
+
+def cluster_source_probs(model, config, router_4d: torch.Tensor, *, selected=None) -> torch.Tensor:
     """The ``[B, S, V, E]`` probabilities the cluster term reads (MLX twin: ``_cluster_objective``).  With
     ``cluster_input_detach`` they are the gate applied to ``x.detach()`` (the term trains the gate weights only);
     ``cluster_locality_mass="dispatch"`` keeps each dispatch's top-k experts, renormalized."""
@@ -115,7 +187,12 @@ def cluster_source_probs(model, config, router_4d: torch.Tensor) -> torch.Tensor
             if stacked.shape == router_4d.shape:
                 source = stacked
     if str(getattr(config, "cluster_locality_mass", "soft") or "soft") == "dispatch":
-        source = dispatch_mass(source.float(), int(getattr(config, "num_experts_per_tok", 1) or 1))
+        if selected is None:
+            selected = collect_dispatch_mask(model, router_4d)
+        if selected is None:
+            return dispatch_mass(source.float(), int(getattr(config, "num_experts_per_tok", 1) or 1))
+        mass = source.float() * selected
+        source = mass / mass.sum(dim=-1, keepdim=True).clamp_min(1e-20)
     return source
 
 
@@ -179,6 +256,9 @@ def chronos_loss_term(
     aux_loss: Optional[torch.Tensor] = None,
     input_ids: Optional[torch.Tensor] = None,
     labels: Optional[torch.Tensor] = None,
+    token_mask: Optional[torch.Tensor] = None,
+    router_ref: Optional[torch.Tensor] = None,
+    metrics: Optional[dict[str, torch.Tensor]] = None,
 ) -> torch.Tensor:
     """
     Combine `base_loss` with the Chronos-specific regularizers:
@@ -199,27 +279,41 @@ def chronos_loss_term(
     loss = base_loss
 
     router_4d = collect_iteration_router_probs(model, with_grad=True)
-    mask = real_token_mask_torch(labels) if labels is not None else None
+    mask = token_mask
+    if mask is None and labels is not None:
+        mask = real_token_mask_torch(labels)
     lambda_balance = float(getattr(config, "lambda_balance", 0.0))
+    selected = None
     if lambda_balance > 0 and aux_loss is not None:
         if router_4d is None:
             loss = loss + lambda_balance * aux_loss
         else:
             # Match MLX's sum over virtual layers and exclude padding. The
             # zero edge retains the dead-expert bookkeeping of the MoE block.
-            b, s, layers, experts = router_4d.shape
+            b, s, _, experts = router_4d.shape
             k = max(1, min(int(config.num_experts_per_tok), experts))
             weights = router_4d.new_ones(b, s) if mask is None else mask.float()
             weights = weights / weights.sum().clamp_min(1)
-            scores = router_4d.permute(2, 0, 1, 3).reshape(layers, b * s, experts)
-            indices = scores.detach().topk(k, sorted=False).indices
-            counts = weights.reshape(1, -1, 1).expand_as(indices)
-            load = scores.new_zeros(layers, experts).scatter_add(1, indices.flatten(1), counts.flatten(1))
-            importance = (scores * weights.reshape(1, -1, 1)).sum(dim=1)
+            selected = collect_dispatch_mask(model, router_4d)
+            if selected is None:
+                indices = router_4d.detach().topk(k, sorted=False).indices
+                selected = torch.zeros_like(router_4d, dtype=torch.bool).scatter_(-1, indices, True)
+            load = (selected * weights[..., None, None]).sum(dim=(0, 1))
+            importance = (router_4d * weights[..., None, None]).sum(dim=(0, 1))
             loss = loss + lambda_balance * ((load * importance).sum() * experts + 0 * aux_loss)
 
     if router_4d is not None and router_4d.shape[1] > 0:
         router_mean = router_4d.mean(dim=2)
+        lam = float(getattr(config, "lambda_router_anchor", 0.0))
+        if router_ref is not None and lam > 0:
+            # Use the live virtual-layer mean. The detached probabilities
+            # kept for telemetry would give an anchor with zero gradient.
+            b = min(router_mean.shape[0], router_ref.shape[0])
+            s = min(router_mean.shape[1], router_ref.shape[1])
+            anchor = router_kl_anchor(router_mean[:b, :s], router_ref[:b, :s], lam, mask)
+            loss = loss + anchor
+            if metrics is not None:
+                metrics["anchor"] = anchor.detach()
         reset = bool(getattr(config, "reset_router_at_documents", False))
         reset_look = getattr(config, "reset_lookahead_at_documents", None)
         reset_look = reset if reset_look is None else reset_look
@@ -230,6 +324,19 @@ def chronos_loss_term(
             docs = boundary.cumsum(dim=1) - boundary
         router_docs = docs if reset else None
         look_docs = docs if reset_look else None
+        page_weight = float(getattr(config, "lambda_page_budget", 0.0))
+        if page_weight:
+            moes = [layer.mlp for layer in model.model.layers
+                    if getattr(getattr(layer, "mlp", None), "iteration_topk_indices", ())]
+            if moes:
+                scores = torch.stack([(m.iteration_cluster_probs_grad or m.iteration_router_probs_grad)[0]
+                                      for m in moes], dim=2)
+                ids = torch.stack([m.iteration_topk_indices[0] for m in moes], dim=2)
+                page_loss = page_budget_loss(scores, ids, config.page_budget_experts, config.page_budget_history,
+                                             mask, router_docs)
+                loss = loss + page_weight * page_loss
+                if metrics is not None:
+                    metrics["page_budget"] = page_loss.detach()
         lambda_temporal = float(getattr(config, "lambda_temporal", 0.0))
         if lambda_temporal > 0.0 and router_mean.shape[1] > 1:
             loss = loss + lambda_temporal * temporal_locality_loss(
@@ -244,7 +351,7 @@ def chronos_loss_term(
             from chronos.expert_clusters import cluster_budget, cluster_locality_mode, segment_ids
             membership = cluster_membership_tensor(config, router_4d.device)
             window = int(getattr(config, "cluster_locality_window", 0) or 0)
-            source = cluster_source_probs(model, config, router_4d)
+            source = cluster_source_probs(model, config, router_4d, selected=selected)
             budget = cluster_budget(config)
             if cluster_locality_mode(config) == "segment" and input_ids is not None:
                 ids = input_ids.detach().cpu().numpy()
@@ -259,6 +366,12 @@ def chronos_loss_term(
             if iteration_probs is not None:
                 loss = loss + lambda_iteration * iteration_cluster_spread(iteration_probs, cluster_membership_tensor(config, iteration_probs.device), mask)
 
+        current_weight = float(getattr(config, "lambda_lookahead_current", 0.0))
+        if current_weight and lookahead_probs is not None:
+            current_loss = current_route_loss(model, lookahead_probs, config, mask)
+            loss = loss + current_weight * current_loss
+            if metrics is not None:
+                metrics["lookahead_current"] = current_loss.detach()
         lambda_lookahead = float(getattr(config, "lambda_lookahead", 0.0))
         lookahead_steps = int(getattr(config, "lookahead_steps", 0))
         if (
@@ -272,6 +385,8 @@ def chronos_loss_term(
                     else first_iteration_router_probs(model))
             teacher = lookahead_teacher(source, lookahead_probs, config)
             la = lookahead_supervision_loss(lookahead_probs, teacher, lookahead_steps, mask, look_docs)
+            if metrics is not None:
+                metrics["lookahead"] = la.detach()
             loss = loss + lambda_lookahead * la
             lambda_lookahead_topk = float(getattr(config, "lambda_lookahead_topk", 0.0))
             if lambda_lookahead_topk > 0.0:
@@ -343,21 +458,27 @@ def router_kl_anchor(
     current_router_probs: torch.Tensor,
     ref_router_probs: torch.Tensor,
     lambda_anchor: float,
+    token_mask: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """KL(current || reference) over routing distributions, scaled by λ.
 
     Both inputs are layer-averaged ``[B, S, E]`` distributions (post-softmax).
     Reference is treated as a fixed teacher (no grad needed; caller passes
-    a detached tensor). Reduces to mean over ``B*S``.
+    a detached tensor). Reduces to a mean over real positions.
     """
     if lambda_anchor <= 0.0:
         return current_router_probs.new_zeros(())
     eps = 1e-9
+    current_router_probs = current_router_probs.float()
+    ref_router_probs = ref_router_probs.detach().float()
     kl = (current_router_probs * (
         current_router_probs.clamp_min(eps).log()
         - ref_router_probs.clamp_min(eps).log()
-    )).sum(dim=-1).mean()
-    return lambda_anchor * kl
+    )).sum(dim=-1)
+    if token_mask is None:
+        return lambda_anchor * kl.mean()
+    keep = token_mask[:kl.shape[0], :kl.shape[1]].float()
+    return lambda_anchor * (kl * keep).sum() / keep.sum().clamp_min(1)
 
 
 def capture_reference_routing(model, calibration_batch, device, *, modality_inputs=None, modality_mask=None) -> torch.Tensor:
@@ -368,23 +489,21 @@ def capture_reference_routing(model, calibration_batch, device, *, modality_inpu
     The calibration batch is a single ``input_ids`` tensor (already on
     device-or-not is handled here). Returns ``[B, S, E]`` detached.
     """
-    was_training = model.training
-    model.eval()
-    with torch.no_grad():
+    from chronos.trainer.paged_store import training_evaluation
+    with training_evaluation(model, device) as masks:
         ids = calibration_batch.to(device)
         if modality_inputs:
             modality_inputs = {k: v.to(device) for k, v in modality_inputs.items()}
         if modality_mask is not None:
             modality_mask = modality_mask.to(device)
         try:
-            _ = model(ids, use_cache=False, modality_inputs=modality_inputs, modality_mask=modality_mask)
+            _ = model(ids, use_cache=False, modality_inputs=modality_inputs, modality_mask=modality_mask,
+                      available_expert_masks=masks, logits_to_keep=1)
         except TypeError:
             _ = model(ids)  # plain HF-style models without the Chronos kwargs
-        router_4d = collect_router_probs(model)
+        router_4d = collect_iteration_router_probs(model)
         if router_4d is None:
             ref = None
         else:
             ref = router_4d.mean(dim=2).detach()
-    if was_training:
-        model.train()
     return ref

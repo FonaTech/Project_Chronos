@@ -90,6 +90,28 @@ def _swap_params_to_masters(optimizer: torch.optim.Optimizer, masters: _MasterWe
             names.update(new_names)
 
 
+def _bind_masters(model, optimizer, policy):
+    """Only the current trainer may consume a parameter's post-accumulate gradient."""
+    previous = getattr(model, "_chronos_master_hooks", None)
+    existing = getattr(optimizer, "chronos_masters", None)
+    if existing is not None:
+        if (previous is not existing._handles or
+                getattr(model, "_chronos_precision", None) != policy):
+            raise ValueError("Rebuild the optimizer when changing trainer or precision")
+        return
+    if previous is not None:
+        for handle in previous:
+            handle.remove()
+        previous.clear()
+    masters = _MasterWeights(model.parameters())
+    _swap_params_to_masters(optimizer, masters)
+    optimizer.chronos_masters = masters
+    model._chronos_master_hooks = masters._handles
+    if getattr(getattr(model, "config", None), "training_paging", False):
+        model._chronos_master_of = masters.master_of
+    model._chronos_precision = policy
+
+
 def prepare_torch_training(model, optimizer_factory, device, requested="auto"):
     """Place ``model`` in the policy dtype and build an FP32-master optimizer.
 
@@ -101,10 +123,7 @@ def prepare_torch_training(model, optimizer_factory, device, requested="auto"):
     policy: PrecisionPolicy = resolve_torch(requested, device)
     model = model.to(device=device, dtype=policy.torch_dtype())
     optimizer = optimizer_factory(model)
-    masters = _MasterWeights(model.parameters())
-    _swap_params_to_masters(optimizer, masters)
-    optimizer.chronos_masters = masters
-    model._chronos_precision = policy
+    _bind_masters(model, optimizer, policy)
     return model, optimizer, policy
 
 
@@ -120,7 +139,8 @@ def optimizer_step(scaler, optimizer, model, grad_clip: float) -> float:
     masters = getattr(optimizer, "chronos_masters", None)
     params = [p for g in optimizer.param_groups for p in g["params"] if p.grad is not None]
     scaler.unscale_(optimizer)
-    norm = torch.nn.utils.clip_grad_norm_(params, grad_clip) if params else torch.zeros(())
+    limit = grad_clip if grad_clip > 0 else float("inf")
+    norm = torch.nn.utils.clip_grad_norm_(params, limit) if params else torch.zeros(())
     scaler.step(optimizer)
     scaler.update()
     optimizer.zero_grad(set_to_none=True)
@@ -163,8 +183,5 @@ def attach_precision(model, optimizer, device, requested="auto", *, models=()):
     for m in models:
         if m is not None:
             m.to(device=device, dtype=dtype)
-    masters = _MasterWeights(model.parameters())
-    _swap_params_to_masters(optimizer, masters)
-    optimizer.chronos_masters = masters
-    model._chronos_precision = policy
+    _bind_masters(model, optimizer, policy)
     return policy, contextlib.nullcontext(), grad_scaler_for(policy, device)

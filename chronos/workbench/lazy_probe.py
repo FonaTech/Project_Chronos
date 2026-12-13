@@ -16,7 +16,7 @@ Measured per variant (labelled *measured*, conditions in ``conditions``):
   matching prefix, position-wise agreement).
 
 Settings: backend (mlx / torch), paging (auto / cluster / expert), residency
-(planned / window), RAM ratio, Torch miss policy, residency decay, prefetch
+(planned / window / forecast), RAM ratio, Torch miss policy, residency decay, prefetch
 waits and self-speculative decoding.  A sweep is the Cartesian product of the
 lists given, deduplicated and capped at ``max_variants`` (the cap is reported,
 never silent).
@@ -120,7 +120,7 @@ def expand_variants(sweep: ProbeSweep, resolve_paging=None) -> tuple[list[dict],
                  "speculative": bool(spec)}
             if mlx:
                 v.update(residency=residency, decode_wait_s=float(dwait))
-                if residency == "planned":
+                if residency in {"planned", "forecast"}:
                     v["residency_decay"] = float(decay)
                 if spec:
                     v["verify_wait_s"] = float(vwait)

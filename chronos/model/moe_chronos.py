@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -40,7 +42,7 @@ class ChronosMOEFeedForward(nn.Module):
     to shared experts with zero latency.
     """
 
-    def __init__(self, config: ChronosConfig):
+    def __init__(self, config: ChronosConfig, *, lazy_experts: bool = False):
         super().__init__()
         self.config = config
         self.num_experts = config.num_experts
@@ -50,7 +52,8 @@ class ChronosMOEFeedForward(nn.Module):
 
         self.gate = nn.Linear(config.hidden_size, config.num_experts, bias=False)
         self.experts = nn.ModuleList([
-            FeedForward(config, intermediate_size=config.moe_intermediate_size)
+            LazyExpertPlaceholder(config.hidden_size, config.moe_intermediate_size, self.gate.weight.dtype)
+            if lazy_experts else FeedForward(config, intermediate_size=config.moe_intermediate_size)
             for _ in range(config.num_experts)
         ])
         self.shared_experts = nn.ModuleList([
@@ -80,6 +83,7 @@ class ChronosMOEFeedForward(nn.Module):
         # load-balance term must cover all of them (reset per model forward).
         self.iteration_router_probs: list[torch.Tensor] = []
         self.iteration_router_probs_grad: list[torch.Tensor] = []
+        self.iteration_topk_indices: list[torch.Tensor] = []
         # cluster_input_detach: the gate applied to x.detach(), recorded per training dispatch.  Only the cluster term
         # reads it, so that term trains the gate weights and never the hidden states (MLX twin: iteration_cluster_probs).
         self.cluster_input_detach = bool(getattr(config, "cluster_input_detach", False))
@@ -104,8 +108,33 @@ class ChronosMOEFeedForward(nn.Module):
         self.iteration_cluster_probs_grad = []
         self.iteration_router_probs = []
         self.iteration_router_probs_grad = []
+        self.iteration_topk_indices = []
         self._iteration_aux_raw = []
         self._shared_topk_idx = None
+
+    @contextmanager
+    def replay_routing(self, shared_indices):
+        """Replay a block with its original incoming route and private diagnostics.
+
+        Backward may run after a different batch, or in reverse loop order.
+        In particular the first dispatch must still *select* its ids instead
+        of re-scoring the set left behind by the last dispatch.
+        """
+        fields = (
+            "iteration_router_probs", "iteration_router_probs_grad", "iteration_topk_indices",
+            "iteration_cluster_probs_grad", "_iteration_aux_raw", "_shared_topk_idx",
+            "last_router_probs", "last_router_probs_grad", "aux_loss", "aux_loss_raw",
+            "last_on_demand_experts", "last_fallback_experts",
+            "last_on_demand_weight_mass", "last_fallback_weight_mass",
+        )
+        saved = {key: getattr(self, key) for key in fields}
+        self.reset_iteration_routing()
+        self._shared_topk_idx = shared_indices
+        try:
+            yield
+        finally:
+            for key, value in saved.items():
+                setattr(self, key, value)
 
     def _record_aux(self, aux_raw: torch.Tensor) -> None:
         self._iteration_aux_raw.append(aux_raw)
@@ -170,7 +199,7 @@ class ChronosMOEFeedForward(nn.Module):
         k = self.num_experts_per_tok if not top_k else max(1, min(int(top_k), self.num_experts_per_tok))
         shared_idx = self._shared_topk_idx
         if (self.router_scope == "shared" and shared_idx is not None
-                and shared_idx.shape[0] == scores.shape[0] and len(self.iteration_router_probs) > 1):
+                and shared_idx.shape[0] == scores.shape[0]):
             topk_idx = shared_idx
             if k < topk_idx.shape[1]:
                 keep = scores.gather(-1, topk_idx).topk(k, dim=-1, sorted=False).indices
@@ -182,6 +211,7 @@ class ChronosMOEFeedForward(nn.Module):
             )
             if self.router_scope == "shared":
                 self._shared_topk_idx = topk_idx
+        self.iteration_topk_indices.append(topk_idx.view(B, S, -1))
         if self.norm_topk_prob:
             topk_weight = topk_weight / (topk_weight.sum(dim=-1, keepdim=True) + 1e-20)
         topk_weight = topk_weight.to(x_flat.dtype)       # one [N, K] cast; expert sums stay in compute dtype
@@ -298,7 +328,7 @@ class ChronosMOEFeedForward(nn.Module):
                         # on CPU while this layer executes on CUDA/MPS.  A
                         # cross-device 0*parameter edge is invalid and the
                         # cold page intentionally receives no update anyway.
-                        live_params = [p for p in expert.parameters() if p.device == x_flat.device]
+                        live_params = [p for p in expert.parameters() if p.device == x_flat.device and p.numel()]
                         if live_params:
                             contrib = sum(p.sum() for p in live_params)
                             dead_param_sum = (

@@ -27,7 +27,6 @@ from chronos.trainer.device_utils import (
     cpu_thread_snapshot,
     dataloader_kwargs,
     grad_scaler,
-    optimizer_step_with_scaler,
     resolve_dtype_name,
     runtime_summary,
 )
@@ -107,7 +106,8 @@ CHECKPOINT_TOPOLOGY_KEYS = (
     # v3 semantics that do not change tensor shapes but do change what the
     # weights compute; a stage must inherit them from its init checkpoint.
     "recurrent_attention_mode", "recurrent_order", "rope_layout", "rope_theta", "sliding_window_size",
-    "intermediate_size", "router_scope",
+    "intermediate_size", "router_scope", "embedding_scale", "embedding_lr_scale", "recurrent_dt_param",
+    "recurrent_dt_min", "recurrent_dt_max", "recurrent_later_topk", "recurrent_later_groups",
 )
 STAGE_HELP_TEXT = {
     "pretrain": {
@@ -1167,20 +1167,20 @@ class TrainSession:
         )
         enc = tokenizer(rendered, return_tensors="pt", add_special_tokens=False)
         ids = enc.input_ids.to(device)
-        was_training = model.training
-        model.eval()
-        with torch.no_grad():
-            gen = ids.clone()
+        from chronos.trainer.paged_store import training_evaluation
+        with training_evaluation(model, device) as masks:
+            gen, past = ids.clone(), None
             for _ in range(80):
                 with autocast_context(device, cfg.get("dtype", "auto"), model=model):
-                    o = model(gen, use_cache=False)
+                    chunk = gen if past is None else gen[:, -1:]
+                    o = model(chunk, past_key_values=past, use_cache=True, logits_to_keep=1,
+                              available_expert_masks=masks)
+                    past = o.past_key_values
                 nxt = o.logits[:, -1, :].argmax(dim=-1, keepdim=True)
                 gen = torch.cat([gen, nxt], dim=-1)
-                if int(nxt.item()) == (tokenizer.eos_token_id or -1):
+                if int(nxt.item()) == tokenizer.eos_token_id:
                     break
         txt = decode_visible(tokenizer, gen[0, ids.shape[1]:].tolist())
-        if was_training:
-            model.train()
         self.last_sample = txt
         self.last_sample_step = self.step or self.last_sample_step
         self._put(f"[sample @ step {self.last_sample_step or 0}] {txt[:200]}")
@@ -1233,7 +1233,21 @@ class TrainSession:
                         )
 
             model_cfg = ChronosConfig(**model_cfg_kwargs)
-            model = ChronosForCausalLM(model_cfg)
+            requested_backend = (cfg.get("train_backend") or "auto").strip().lower() or "auto"
+            resolved_backend, device = resolve_training_device(requested_backend)
+            if resolved_backend != "mlx" and model_cfg.modalities and mode in {"dpo", "orpo", "grpo"}:
+                # MLX conditions DPO/ORPO pairs and GRPO rollouts on the prompt's
+                # image/audio; the PyTorch preference trainers are text-only and
+                # would silently drop the media.
+                if requested_backend != "auto" or "mlx" not in set(training_available()):
+                    raise ValueError(f"多模态 {mode.upper()} 训练需要 MLX 后端（PyTorch 的 {mode.upper()} 只支持文本）。"
+                                     "请选择 auto 或 MLX。")
+                resolved_backend, device = resolve_training_device("mlx")
+                self._put(f"[data] Modalities {model_cfg.modalities}: using mlx for {mode}.")
+            # MLX builds its own model. A meta module suffices to count
+            # parameters without retaining a second dense Torch model.
+            with torch.device("meta" if resolved_backend == "mlx" else "cpu"):
+                model = ChronosForCausalLM(model_cfg)
             params_m = sum(p.numel() for p in model.parameters()) / 1e6
             self._put(f"Model: {params_m:.1f}M params  "
                       f"(H={model_cfg.hidden_size}, L={model_cfg.num_hidden_layers}, "
@@ -1258,8 +1272,10 @@ class TrainSession:
                             "starting fresh instead.\n  " + "\n  ".join(mismatches)
                         )
                     else:
-                        weights = load_checkpoint_state_dict(resume_path, map_location="cpu")
-                        load_state_dict_controlled(model, weights)
+                        if resolved_backend != "mlx":
+                            weights = load_checkpoint_state_dict(resume_path, map_location="cpu", mmap=True)
+                            load_state_dict_controlled(model, weights)
+                            del weights
                         self._put(f"Resumed from {resume_path}")
                         mlx_checkpoint_path = resume_path
                 else:
@@ -1282,22 +1298,16 @@ class TrainSession:
                         + "\nLoad the matching preset/config first, or switch init_weight to the correct checkpoint."
                     )
 
-                weights = load_checkpoint_state_dict(load_path, map_location="cpu")
-                load_state_dict_controlled(model, weights)
+                if resolved_backend != "mlx":
+                    weights = load_checkpoint_state_dict(load_path, map_location="cpu", mmap=True)
+                    load_state_dict_controlled(model, weights)
+                    del weights
                 self._put(f"[{mode.upper()}] Initialized from {load_path}")
                 mlx_checkpoint_path = load_path
 
-            requested_backend = (cfg.get("train_backend") or "auto").strip().lower() or "auto"
-            resolved_backend, device = resolve_training_device(requested_backend)
-            if resolved_backend != "mlx" and model_cfg.modalities and mode in {"dpo", "orpo", "grpo"}:
-                # MLX conditions DPO/ORPO pairs and GRPO rollouts on the prompt's
-                # image/audio; the PyTorch preference trainers are text-only and
-                # would silently drop the media.
-                if requested_backend != "auto" or "mlx" not in set(training_available()):
-                    raise ValueError(f"多模态 {mode.upper()} 训练需要 MLX 后端（PyTorch 的 {mode.upper()} 只支持文本）。"
-                                     "请选择 auto 或 MLX。")
-                resolved_backend, device = resolve_training_device("mlx")
-                self._put(f"[data] Modalities {model_cfg.modalities}: using mlx for {mode}.")
+            if mlx_checkpoint_path and not self.tokenizer_path:
+                from chronos.model.checkpoint import resolve_checkpoint_tokenizer
+                self.tokenizer_path = resolve_checkpoint_tokenizer(mlx_checkpoint_path)
             cfg["train_backend"] = requested_backend
             cfg["device"] = device
             cfg["dtype"] = _normalize_dtype_for_trainer(cfg.get("dtype"))
@@ -1329,7 +1339,6 @@ class TrainSession:
             self._put(f"Dataset: {data_path or '<synthetic>'} (source={cfg.get('data_path_source', 'unknown')})")
             max_seq_len = cfg.get("max_seq_len", 512)
             batch_size = cfg.get("batch_size", 4)
-            accum = max(1, int(cfg.get("accumulation_steps", 8)))
             epochs = cfg.get("epochs", 1)
             save_interval = cfg.get("save_interval", 500)
             log_interval = max(1, cfg.get("log_interval", 10))
@@ -1439,6 +1448,7 @@ class TrainSession:
 
             stage_args = self._build_stage_args(cfg, mode, save_dir, model_cfg.hidden_size)
             stage_args.device = device
+            stage_args.tokenizer_path = self.tokenizer_path or None
             train_iter_for_steps = prompts if mode == "grpo" else loader
             planned_total_steps = _planned_train_steps(
                 train_iter_for_steps,
@@ -1600,20 +1610,6 @@ class TrainSession:
                 return
 
             model = model.to(device)
-            from chronos.trainer.optim_utils import build_configured_optimizer, get_lr, apply_lr
-            optimizer = build_configured_optimizer(
-                model, model_cfg, lr=base_lr, weight_decay=weight_decay,
-            )
-            from chronos.trainer.paged_store import PagedTrainingController
-            paged_training = PagedTrainingController(model, model_cfg)
-            # One compute dtype end to end (weights, activations, KV) with
-            # FP32 masters in the optimizer; no autocast per-op casts.
-            from chronos.trainer.precision_training import attach_precision
-            precision, train_autocast, scaler = attach_precision(
-                model, optimizer, device, cfg.get("dtype", "auto"))
-            self._put(f"[precision] {precision.backend}/{precision.device}: compute={precision.compute} "
-                      f"master={precision.master} ({precision.reason})")
-
             model.train()
             global_step = 0
             step_t = time.monotonic()
@@ -1625,9 +1621,9 @@ class TrainSession:
             def _eval_val() -> float:
                 if val_loader is None:
                     return float("nan")
-                model.eval()
+                from chronos.trainer.paged_store import training_evaluation
                 tot, n = 0.0, 0
-                with torch.no_grad():
+                with training_evaluation(model, device) as eval_masks:
                     for k, vbatch in enumerate(val_loader):
                         if k >= 50:  # cap eval cost
                             break
@@ -1643,7 +1639,6 @@ class TrainSession:
                         if vmedia_mask is not None:
                             vmedia_mask = vmedia_mask.to(device)
                         with autocast_context(device, cfg.get("dtype", "auto"), model=model):
-                            eval_masks = paged_training.masks_for_forward(device, allow_evict=False)
                             vout = model(
                                 vx, labels=vy, loss_only=True,
                                 modality_inputs=vmedia, modality_mask=vmedia_mask,
@@ -1652,7 +1647,6 @@ class TrainSession:
                         count = int(vy[:, 1:].ne(-100).sum().item())
                         tot += float(vout.loss.item()) * count
                         n += count
-                model.train()
                 return tot / n if n else float("nan")
 
             if mode in {"sft", "dpo", "orpo", "grpo", "distill"}:
@@ -1849,6 +1843,25 @@ class TrainSession:
                 self.status = "finished"
                 return
 
+            # Other stages construct their own optimizer and FP32 hooks above.
+            # Registering them twice would drain the gradient into an unused master.
+            from chronos.trainer.optim_utils import build_configured_optimizer
+            optimizer = build_configured_optimizer(
+                model, model_cfg, lr=base_lr, weight_decay=weight_decay,
+            )
+            from chronos.trainer.paged_store import PagedTrainingController
+            paged_training = PagedTrainingController(model, model_cfg)
+            # One compute dtype end to end (weights, activations, KV) with
+            # FP32 masters in the optimizer; no autocast per-op casts.
+            from chronos.trainer.precision_training import attach_precision
+            precision, train_autocast, scaler = attach_precision(
+                model, optimizer, device, cfg.get("dtype", "auto"))
+            self._put(f"[precision] {precision.backend}/{precision.device}: compute={precision.compute} "
+                      f"master={precision.master} ({precision.reason})")
+
+            from chronos.trainer.supervised import supervised_backward, supervised_forward
+            training = SimpleNamespace(model=model, config=model_cfg, args=stage_args,
+                                       paged_training=paged_training, optimizer=optimizer, scaler=scaler)
             stop_outer = False
             for epoch in range(epochs):
                 if self._stop.is_set() or stop_outer:
@@ -1872,7 +1885,7 @@ class TrainSession:
                     if media_mask is not None:
                         media_mask = media_mask.to(device)
 
-                    with train_autocast:
+                    with supervised_forward(training, global_step + 1, self.total_steps), train_autocast:
                         paged_masks = paged_training.masks_for_forward(device)
                         result = model(
                             input_ids, labels=labels, loss_only=True,
@@ -1910,29 +1923,10 @@ class TrainSession:
                             temp_val = 0.0
                             offload_metrics = {}
 
-                        step_loss = loss / accum
-
-                    scaler.scale(step_loss).backward()
                     global_step += 1
+                    supervised_backward(training, loss, labels, global_step, self.total_steps)
                     self.step = global_step
                     self.loss = loss.item()
-
-                    # LR schedule (warmup → cosine). Refresh every step.
-                    sched_total = self.total_steps or (global_step + 1)
-                    apply_lr(optimizer, get_lr(global_step, sched_total, base_lr))
-
-                    # Optimizer.step() once per `accum` micro-batches.
-                    # Off-by-one fix: trigger when (global_step % accum == 0).
-                    # Previous code did the same check but had no warmup-aware
-                    # accumulation count, occasionally stepping after step 1.
-                    if global_step % accum == 0:
-                        optimizer_step_with_scaler(
-                            scaler,
-                            optimizer,
-                            model.parameters(),
-                            1.0,
-                        )
-                        paged_training.observe()
 
                     if global_step % log_interval == 0:
                         now = time.monotonic()
@@ -1966,6 +1960,7 @@ class TrainSession:
                             model,
                             ckp_path,
                             model_cfg,
+                            tokenizer_path=self.tokenizer_path or None,
                             stage=STAGE_CHECKPOINT_PREFIX.get(mode, mode),
                         )
                         self._put(f"Saved checkpoint → {ckp_path}")
@@ -1986,43 +1981,13 @@ class TrainSession:
                                     model,
                                     best_path,
                                     model_cfg,
+                                    tokenizer_path=self.tokenizer_path or None,
                                     stage=STAGE_CHECKPOINT_PREFIX.get(mode, mode),
                                 )
                                 self._put(f"  ↑ new best → {best_path}")
 
-                        # M8a: live qualitative sample so the user sees
-                        # whether the model is actually learning, not just
-                        # whether the loss number went down. We greedy-decode
-                        # ~80 tokens from the user-supplied prompt, and fall
-                        # back to a stage-aware evaluation prompt if blank.
                         try:
-                            sp = (cfg.get("sample_prompt") or "").strip()
-                            if not sp:
-                                sp = _stage_sample_prompt(mode)
-                            tokenizer = self._load_tokenizer()
-                            rendered = tokenizer.apply_chat_template(
-                                [{"role": "user", "content": sp}],
-                                tokenize=False,
-                                add_generation_prompt=True,
-                            )
-                            ids = tokenizer(
-                                rendered, return_tensors="pt", add_special_tokens=False
-                            ).input_ids.to(device)
-                            model.eval()
-                            with torch.no_grad():
-                                gen = ids.clone()
-                                for _ in range(80):
-                                    with autocast_context(device, cfg.get("dtype", "auto"), model=model):
-                                        o = model(gen, use_cache=False)
-                                    nxt = o.logits[:, -1, :].argmax(dim=-1, keepdim=True)
-                                    gen = torch.cat([gen, nxt], dim=-1)
-                                    if int(nxt.item()) == (tokenizer.eos_token_id or -1):
-                                        break
-                            txt = decode_visible(tokenizer, gen[0, ids.shape[1]:].tolist())
-                            model.train()
-                            self.last_sample = txt
-                            self.last_sample_step = global_step
-                            self._put(f"[sample @ step {global_step}] {txt[:200]}")
+                            self._generate_live_sample(model, device, cfg, mode)
                         except Exception as gen_err:
                             self._put(f"[sample failed: {gen_err}]")
 
@@ -2031,6 +1996,7 @@ class TrainSession:
                 model,
                 ckp_path,
                 model_cfg,
+                tokenizer_path=self.tokenizer_path or None,
                 stage=STAGE_CHECKPOINT_PREFIX.get(mode, mode),
             )
             elapsed = time.monotonic() - t_start

@@ -7,7 +7,7 @@ calling mx.eval() to materialise them in Metal shared memory.
 
 Three logical tiers:
   Tier 0 (hot):  mx.array already eval'd (resident in Metal)
-  Tier 1 (warm): mx.array allocated but not yet eval'd
+  Tier 1 (warm): evaluated arrays ready to bind to modules, including hot pages
   Tier 2 (cold): weights stored as .npy / .pt files on SSD
 """
 import os
@@ -89,7 +89,11 @@ class MLXExpertStore:
         capacity = max(1, min(self.num_experts, int(requested)))
         self._hot_lru: collections.OrderedDict = collections.OrderedDict()
         self._capacity = capacity
-        self._lock = threading.Lock()
+        # A selected expert is acquired under the same lock used to replace
+        # its module. The selection callback may itself promote a cold page.
+        self._lock = threading.RLock()
+        self._ready = threading.Condition(self._lock)
+        self._loading: set[int] = set()
 
         # Warm buffers: {expert_id: {layer_idx: {param_name: mx.array}}}
         self._warm: Dict[int, Dict[int, Dict[str, mx.array]]] = {}
@@ -99,7 +103,7 @@ class MLXExpertStore:
         self._warm_capacity = max(capacity, min(self.num_experts, int(warm_requested)))
         # Hard budget (unified memory: hot experts also live in RAM, so the
         # RAM budget bounds both tiers).  One page = one expert, all layers.
-        from chronos.io.expert_store import expert_budget_pages
+        from chronos.config_schema import expert_budget_pages
         h = int(getattr(config, "hidden_size", 0) or 0)
         i = int(getattr(config, "moe_intermediate_size", 0) or 0)
         itemsize = int(getattr(model.embed_tokens.weight.dtype, "size", 4) or 4)
@@ -111,6 +115,7 @@ class MLXExpertStore:
             self._capacity = min(self._capacity, self.ram_budget_pages)
             self._warm_capacity = min(self._warm_capacity, self.ram_budget_pages)
         self._warm_capacity = max(self._capacity, self._warm_capacity)
+        self._peak_resident_pages = 0
         self._peak_rss_bytes = 0
         self._warm_lru: collections.OrderedDict = collections.OrderedDict()
         self._cluster_manifest: ClusterManifest | None = None
@@ -212,6 +217,9 @@ class MLXExpertStore:
             if params:
                 layer_states[li] = params
         _materialize(layer_states)
+        if self._layer_states_complete(layer_states):
+            with self._lock:
+                self._stats["page_materializations"] += 1
         return layer_states
 
     def attach_cluster_manifest(self, manifest_dir: Optional[str] = None) -> bool:
@@ -299,25 +307,38 @@ class MLXExpertStore:
                 and self._layer_states_complete(self._warm.get(expert_id))
             ):
                 return self._warm[expert_id]
+            resident = set(self._warm)
         file_name = manifest.cluster_file(cid)
         path = os.path.join(self.ssd_dir, file_name)
+        # A cluster is an I/O unit. Unrequested neighbours may use free
+        # slots but must never evict useful hot pages or displace a planned
+        # prefetch. mx.load is lazy, so leave those tensors unevaluated.
+        _, members = manifest.clusters[cid]
+        peers = [int(e) for e in members if int(e) != expert_id and int(e) not in resident]
+        free = max(0, self._warm_capacity - len(resident) - 1)
+        wanted = {expert_id, *peers[:free]}
         nested: Dict[int, Dict[int, Dict[str, mx.array]]] = {}
         for key, value in load_pages(path).items():
             parsed = self._parse_cluster_key(key)
             if parsed is None:
                 continue
             li, eid, pname = parsed
+            if eid not in wanted:
+                continue
             nested.setdefault(eid, {}).setdefault(li, {})[pname] = self._as_page(value)
         for layer_states in nested.values():
             _materialize(layer_states)
         ordered = sorted(nested.items(), key=lambda item: int(item[0]) == int(expert_id))
         with self._lock:
+            self._stats["page_materializations"] += len(ordered)
             for eid, layer_states in ordered:
+                if self._layer_states_complete(self._warm.get(eid)):
+                    continue
                 self._put_warm_locked(eid, layer_states, protected_expert_id=int(expert_id))
                 self._stats["cluster_experts_loaded"] += 1
             self._stats["cluster_loads"] += 1
             self._loaded_clusters.add(cid)
-        return nested.get(int(expert_id))
+            return self._warm.get(int(expert_id)) or nested.get(int(expert_id))
 
     # ── Prefetch (SSD → unified memory) ──────────────────────────
 
@@ -331,21 +352,37 @@ class MLXExpertStore:
 
     def _fetch_to_ram(self, eid: int) -> Dict[int, Dict[str, mx.array]]:
         """Warm page of ``eid`` (SSD read if needed); returned even if evicted meanwhile."""
-        with self._lock:
-            hit = self._warm.get(eid)
-            if self._layer_states_complete(hit):
-                self._touch_warm_locked(eid)
-                self._stats["warm_hits"] += 1
-                return hit
-        layer_states = self._complete_state(self._load_from_ssd(eid))
-        if not layer_states:
-            self._stats["prefetch_misses"] += 1
-            return {}
-        with self._lock:
-            if self._warm.get(eid) is not layer_states:
-                self._put_warm_locked(eid, layer_states, protected_expert_id=eid)
-            self._stats["prefetch_loads"] += 1
-        return layer_states
+        # A sync miss can arrive while a prefetch of the same page is
+        # evaluating on another stream. Condition.wait releases all nested
+        # acquisitions of the RLock, including the caller's promotion lock.
+        with self._ready:
+            while True:
+                hit = self._warm.get(eid)
+                if self._layer_states_complete(hit):
+                    self._touch_warm_locked(eid)
+                    self._stats["warm_hits"] += 1
+                    return hit
+                if eid not in self._loading:
+                    self._loading.add(eid)
+                    break
+                self._stats["coalesced_waits"] += 1
+                self._ready.wait()
+        try:
+            layer_states = self._complete_state(self._load_from_ssd(eid))
+            with self._lock:
+                if not layer_states:
+                    self._stats["prefetch_misses"] += 1
+                    return {}
+                if self._layer_states_complete(self._warm.get(eid)):
+                    layer_states = self._warm[eid]
+                else:
+                    self._put_warm_locked(eid, layer_states, protected_expert_id=eid)
+                self._stats["prefetch_loads"] += 1
+            return layer_states
+        finally:
+            with self._ready:
+                self._loading.discard(eid)
+                self._ready.notify_all()
 
     def _touch_warm_locked(self, expert_id: int):
         if expert_id in self._warm_lru:
@@ -361,6 +398,7 @@ class MLXExpertStore:
         self._warm_lru[expert_id] = True
         self._warm_lru.move_to_end(expert_id)
         self._evict_warm_locked(protected_expert_id=protected_expert_id)
+        self._peak_resident_pages = max(self._peak_resident_pages, len(self._warm))
 
     def set_protected_experts(self, expert_ids: List[int] | set[int] | tuple[int, ...]):
         with self._lock:
@@ -416,16 +454,7 @@ class MLXExpertStore:
                         break
             if evict_id is None:
                 return
-            evicted_was_hot = evict_id in self._hot_lru
-            self._warm_lru.pop(evict_id, None)
-            self._warm.pop(evict_id, None)
-            if not evicted_was_hot:
-                self._replace_expert_with_placeholder(evict_id)
-            self._loaded_clusters = {
-                cid for cid in self._loaded_clusters
-                if not self._cluster_evicted_locked(cid)
-            }
-            self._stats["warm_evictions"] += 1
+            self._drop_warm_locked(evict_id)
 
     def _evict_warm_scored_locked(self, protected_expert_id: int | None = None):
         """Score-ordered warm eviction (same tiers and hard capacity as the LRU path)."""
@@ -440,17 +469,22 @@ class MLXExpertStore:
                 evict_id = self._coldest_locked(order, keep)
             if evict_id is None:
                 return
-            evicted_was_hot = evict_id in self._hot_lru
-            self._warm_lru.pop(evict_id, None)
-            self._warm.pop(evict_id, None)
-            if not evicted_was_hot:
-                self._replace_expert_with_placeholder(evict_id)
-            self._loaded_clusters = {
-                cid for cid in self._loaded_clusters
-                if not self._cluster_evicted_locked(cid)
-            }
-            self._stats["warm_evictions"] += 1
+            self._drop_warm_locked(evict_id)
             self._stats["planned_evictions"] += 1
+
+    def _drop_warm_locked(self, eid):
+        # Unified memory: a hot module aliases the warm page. Keeping it
+        # executable after warm eviction would silently exceed the RAM cap.
+        self._warm_lru.pop(eid, None)
+        self._warm.pop(eid, None)
+        if eid in self._hot_lru:
+            self._hot_lru.pop(eid)
+            self._stats["hot_evictions"] += 1
+        self._replace_expert_with_placeholder(eid)
+        self._loaded_clusters = {
+            cid for cid in self._loaded_clusters if not self._cluster_evicted_locked(cid)
+        }
+        self._stats["warm_evictions"] += 1
 
     def _cluster_evicted_locked(self, cluster_id: int) -> bool:
         manifest = self._cluster_manifest
@@ -529,7 +563,10 @@ class MLXExpertStore:
         Materialise expert weights in Metal shared memory via mx.eval().
         On MLX there is no actual copy — just lazy evaluation.
         """
-        expert_id = int(expert_id)
+        with self._lock:
+            return self._promote_locked(int(expert_id))
+
+    def _promote_locked(self, expert_id: int) -> bool:
         if expert_id < 0 or expert_id >= int(self.num_experts):
             return False
 
@@ -563,8 +600,11 @@ class MLXExpertStore:
             # Write back into the live model
             expert = self.moe_layers[li].experts[expert_id]
             if isinstance(expert, LazyFeedForwardMLX):
-                expert = FeedForwardMLX(hidden, intermediate)
+                # Random initialization here would consume the sampler RNG
+                # once per miss and make generation depend on the page budget.
+                expert = FeedForwardMLX(hidden, intermediate, page=params)
                 self.moe_layers[li].experts[expert_id] = expert
+                continue
             for fname in self._PARAM_NAMES:
                 proj_name = fname.rsplit(".", 1)[0]
                 getattr(expert, proj_name).weight = params[fname]
@@ -643,8 +683,12 @@ class MLXExpertStore:
 
     def stats(self) -> dict:
         from chronos.io.expert_store import _process_rss_bytes
-        hot_ids = self.hot_expert_ids()
         rss = _process_rss_bytes()
+        with self._lock:
+            return self._stats_locked(rss)
+
+    def _stats_locked(self, rss):
+        hot_ids = self.hot_expert_ids()
         self._peak_rss_bytes = max(self._peak_rss_bytes, rss)
         return {
             "backend": "mlx",
@@ -660,6 +704,9 @@ class MLXExpertStore:
             "hot_capacity": self._capacity,
             "warm_experts": len(self._warm),
             "warm_capacity": self._warm_capacity,
+            "resident_page_bytes": len(self._warm) * self.page_bytes,
+            "materialized_page_bytes": self._stats["page_materializations"] * self.page_bytes,
+            "peak_resident_pages": self._peak_resident_pages,
             "storage_format": self.storage_format,
             "cluster_aware": self._cluster_manifest is not None,
             "num_clusters": len(self._cluster_manifest.clusters) if self._cluster_manifest else 0,

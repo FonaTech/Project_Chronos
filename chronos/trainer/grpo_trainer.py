@@ -35,12 +35,10 @@ from chronos.model.kernel import Logger
 
 from chronos.model.config import ChronosConfig
 from chronos.model.model_chronos import ChronosForCausalLM
-from chronos.model.temporal_loss import lookahead_supervision_loss
-from chronos.trainer.optim_utils import get_lr
+from chronos.model.temporal_loss import real_token_mask_torch
+from chronos.trainer.supervised import supervised_forward, update_backward
 from chronos.trainer.loss_mixin import (
     chronos_loss_term,
-    collect_router_probs,
-    router_kl_anchor,
     capture_reference_routing,
 )
 from chronos.model.checkpoint import save_state_dict_with_config
@@ -49,7 +47,6 @@ from chronos.trainer.device_utils import (
     configure_cpu_threads,
     dataloader_kwargs,
     grad_scaler,
-    optimizer_step_with_scaler,
     runtime_summary,
 )
 from chronos.trainer.paged_store import PagedTrainingController
@@ -129,17 +126,16 @@ class ChronosGRPOTrainer:
 
     def _rollout(self, prompt_ids: torch.Tensor) -> Tuple[torch.Tensor, List[int]]:
         """Sample a single completion. Returns (full_ids [1, P+L], response_len)."""
-        self.model.eval()
-        with torch.no_grad():
+        from chronos.trainer.paged_store import training_evaluation
+        with training_evaluation(self.model, self.device) as masks:
             ids = prompt_ids.clone().to(self.device)
             past = None
             generated: List[int] = []
             for _ in range(self.max_gen_len):
-                from chronos.model.model_chronos import cache_sequence_length
-                past_len = cache_sequence_length(past) if past else 0
                 out = self.model(
-                    ids[:, past_len:] if past_len > 0 else ids,
-                    past_key_values=past, use_cache=True,
+                    ids if past is None else ids[:, -1:],
+                    past_key_values=past, use_cache=True, logits_to_keep=1,
+                    available_expert_masks=masks,
                 )
                 outputs = out[0] if isinstance(out, tuple) else out
                 past = outputs.past_key_values
@@ -150,15 +146,11 @@ class ChronosGRPOTrainer:
                 generated.append(int(next_id.item()))
                 if next_id.item() == self.tokenizer.eos_token_id:
                     break
-        self.model.train()
         return ids, generated
 
     # ── core step ────────────────────────────────────────────────
 
     def train_step(self, prompt_text: str, step: int, total_steps: int):
-        controller = getattr(getattr(self.model, "model", None), "recurrent_controller", None)
-        if controller is not None:
-            controller.set_training_progress(step, total_steps)
         # Tokenize prompt
         prompt = self.tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt_text}],
@@ -176,7 +168,7 @@ class ChronosGRPOTrainer:
             trajectories.append((full_ids, len(gen_tokens), r))
 
         rewards = torch.tensor([t[2] for t in trajectories], device=self.device)
-        adv = (rewards - rewards.mean()) / (rewards.std().clamp_min(1e-6))
+        adv = (rewards - rewards.mean()) / (rewards.std(unbiased=False).clamp_min(1e-6))
 
         # Build a padded batch of full sequences for the policy update
         max_len = max(t[0].shape[1] for t in trajectories)
@@ -193,13 +185,10 @@ class ChronosGRPOTrainer:
             ids_batch[i, :L] = full[0]
             response_mask[i, prompt_len:L] = 1.0
 
-        lr = get_lr(step, total_steps, self.args.learning_rate)
-        for pg in self.optimizer.param_groups:
-            pg["lr"] = lr
-
-        with self.autocast_ctx:
+        token_mask = real_token_mask_torch(ids_batch.masked_fill(response_mask == 0, -100))
+        with supervised_forward(self, step, total_steps), self.autocast_ctx:
             paged_masks = self.paged_training.masks_for_forward(self.device)
-            result = self.model(ids_batch, available_expert_masks=paged_masks)
+            result = self.model(ids_batch, token_mask=token_mask, available_expert_masks=paged_masks)
             outputs, lookahead_probs = result.legacy_tuple()
             log_probs = F.log_softmax(outputs.logits[:, :-1, :], dim=-1)
             target = ids_batch[:, 1:]
@@ -214,7 +203,7 @@ class ChronosGRPOTrainer:
                 ).squeeze(-1)
 
             # k3 KL estimator (Schulman 2020)
-            log_ratio = ref_lp - lp
+            log_ratio = (ref_lp - lp).masked_fill(mask == 0, 0.0)
             kl_per_tok = (log_ratio.exp() - log_ratio - 1.0) * mask
             kl = kl_per_tok.sum() / mask.sum().clamp_min(1.0)
 
@@ -223,59 +212,29 @@ class ChronosGRPOTrainer:
             pg_loss = -(adv.detach() * seq_lp).mean()
             base = pg_loss + self.beta * kl
 
+            metrics = {}
             loss = chronos_loss_term(
                 self.model, base, lookahead_probs, self.config,
-                aux_loss=outputs.aux_loss,
+                aux_loss=outputs.aux_loss, input_ids=ids_batch, token_mask=token_mask,
+                router_ref=self._router_ref, metrics=metrics,
             )
 
-            anc_val = 0.0
-            lam = float(getattr(self.config, "lambda_router_anchor", 0.0))
-            if lam > 0.0 and self._router_ref is not None:
-                r4 = collect_router_probs(self.model)
-                if r4 is not None and r4.shape[1] > 1:
-                    cur = r4.mean(dim=2)
-                    ref = self._router_ref
-                    T = min(cur.shape[1], ref.shape[1])
-                    Bm = min(cur.shape[0], ref.shape[0])
-                    anc = router_kl_anchor(cur[:Bm, :T, :], ref[:Bm, :T, :], lam)
-                    loss = loss + anc
-                    anc_val = float(anc.item())
-
-            la_val = 0.0
-            r4 = collect_router_probs(self.model)
-            if (r4 is not None and r4.shape[1] > 1
-                    and lookahead_probs is not None
-                    and self.config.lookahead_steps > 0):
-                la_val = float(lookahead_supervision_loss(
-                    lookahead_probs, r4.mean(dim=2).detach(),
-                    self.config.lookahead_steps,
-                ).item())
-
-            loss = loss / self.args.accumulation_steps
-
-        self.scaler.scale(loss).backward()
-        if step % self.args.accumulation_steps == 0:
-            optimizer_step_with_scaler(
-                self.scaler,
-                self.optimizer,
-                self.model.parameters(),
-                self.args.grad_clip,
-            )
-            self.paged_training.observe()
-
+        update_backward(self, loss, 1, 1, token_mask, step, total_steps)
         return {
-            "loss": float(loss.item() * self.args.accumulation_steps),
+            "loss": float(loss.item()),
             "pg_loss": float(pg_loss.item()),
             "kl": float(kl.item()),
             "mean_reward": float(rewards.mean().item()),
-            "la": la_val,
-            "anchor": anc_val,
+            "la": float(metrics.get("lookahead", 0.0)),
+            "anchor": float(metrics.get("anchor", 0.0)),
         }
 
     def train_epoch(self, epoch, prompts: List[str], iters, start_step=0, max_steps=None):
         self.model.train()
         cap = int(max_steps) if max_steps is not None else None
-        total_steps = cap or (self.args.epochs * iters)
+        total_steps = self.args.epochs * iters
+        if cap is not None:
+            total_steps = min(total_steps, cap)
         for step, prompt in enumerate(prompts, start=1):
             global_step = int(start_step) + step
             if cap is not None and global_step > cap:
@@ -296,7 +255,8 @@ class ChronosGRPOTrainer:
         os.makedirs(self.args.save_dir, exist_ok=True)
         ckp = os.path.join(self.args.save_dir, f"grpo_{self.config.hidden_size}_moe.pth")
         self.model.eval()
-        save_state_dict_with_config(self.model, ckp, self.config, stage="grpo")
+        save_state_dict_with_config(self.model, ckp, self.config,
+                                    tokenizer_path=getattr(self.args, "tokenizer_path", None), stage="grpo")
         self.model.train()
 
 

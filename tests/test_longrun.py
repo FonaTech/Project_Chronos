@@ -65,6 +65,137 @@ def test_resume_is_bit_exact(tmp_path):
     assert worst == 0.0, worst
 
 
+def test_phase_end_does_not_write_the_pretrain_stream_into_sft(tmp_path):
+    """The next phase owns a different generator, even at a checkpoint boundary."""
+    from chronos.mlx.training.longrun import LongRun, PhaseSpec
+    shards = str(tmp_path / "shards")
+    _tiny_shards(shards)
+    spec = _spec(str(tmp_path / "run"), shards)
+    spec.phases.append(PhaseSpec("sft", .2, .0005, 256, 128, 32, pack_sft=True))
+    spec.tensor_stats_every_s = 0
+    with mx.stream(mx.cpu):
+        pre = LongRun(spec, log=lambda *_: None)
+        _train(pre, 1)
+        pre.state.update(phase_index=1, phase_step=0, phase_total=None)
+        pre.save_state()
+        resumed = LongRun(spec, log=lambda *_: None)
+        assert resumed.try_resume()
+        assert resumed.state["rng"]["pretrain"] == pre._active_source.rng_state()
+        assert "sft" not in resumed.state["rng"]
+
+
+def test_fixed_phase_stays_open_at_deadline_and_resumes_exactly(tmp_path):
+    from mlx.utils import tree_flatten
+    from chronos.mlx.training.longrun import LongRun
+    shards = str(tmp_path / "shards")
+    _tiny_shards(shards)
+
+    def make(name, hours):
+        spec = _spec(str(tmp_path / name), shards)
+        spec.schedule = "step"
+        spec.budget_hours = hours
+        spec.phases[0].steps = 3
+        spec.tensor_stats_every_s = 0.
+        return LongRun(spec, log=lambda _line: None)
+
+    with mx.stream(mx.cpu):
+        reference = make("reference", 1.)
+        final = reference.run()
+        assert final["tokens_seen"] == 3 * 256 and reference.optimizer.step.item() == 3
+        partial = make("paused", 0.)
+        result = partial.run()
+        assert result["event"] == "paused" and result["step"] == 0
+        assert partial.state["phase_index"] == 0 and partial.state["phase_total"] == 3
+        assert not (tmp_path / "paused/chronos_pretrain.pth").exists()
+        bad = make("paused", 1.)
+        bad.spec.seed += 1
+        with pytest.raises(ValueError, match="seed"):
+            bad.try_resume()
+        changed = make("paused", 1.)
+        changed.spec.phases[0].steps = 5
+        with pytest.raises(ValueError, match="step budget"):
+            changed.try_resume()
+        resumed = make("paused", 1.)
+        assert resumed.run()["tokens_seen"] == 3 * 256 and resumed.state["phase_index"] == 1
+        expected = dict(tree_flatten(reference.model.parameters()))
+        actual = dict(tree_flatten(resumed.model.parameters()))
+        assert expected.keys() == actual.keys()
+        for key, value in expected.items():
+            assert mx.array_equal(actual[key], value).item(), key
+
+
+def test_explicit_step_schedule_rejects_time_and_unsafe_smoke_run(tmp_path):
+    import json
+    from dataclasses import asdict
+    from chronos.mlx.training.longrun import LongRun, main
+    spec = _spec(str(tmp_path / "run"), str(tmp_path))
+    spec.phases[0].steps = 5
+    with pytest.raises(ValueError, match="positive integer"):
+        LongRun(spec)
+    spec.schedule = "step"
+    spec.phases[0].steps = 0
+    with pytest.raises(ValueError, match="positive integer"):
+        LongRun(spec)
+    spec.phases[0].steps = 3
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps(asdict(spec)))
+    checkpoint = tmp_path / "run/checkpoints/latest.state.pkl"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(b"preserve")
+    with pytest.raises(SystemExit):
+        main(["--spec", str(recipe), "--max-steps", "1"])
+    assert checkpoint.read_bytes() == b"preserve"
+
+
+def test_optimizer_restore_does_not_silently_drop_a_moment(tmp_path):
+    from chronos.mlx.training.longrun import LongRun, _optimizer_snapshot, _optimizer_restore
+    import pytest
+    with mx.stream(mx.cpu):
+        run = LongRun(_spec(str(tmp_path / "a"), str(tmp_path)), log=lambda *_: None)
+        snap = _optimizer_snapshot(run.optimizer)
+        missing = next(k for k in snap["arrays"] if k.endswith(".m"))
+        del snap["arrays"][missing]
+        with pytest.raises(ValueError, match="optimizer"):
+            _optimizer_restore(run.optimizer, run.model, snap)
+
+
+def test_failed_resume_keeps_model_optimizer_and_original_recipe(tmp_path):
+    import pickle
+    from pathlib import Path
+    from chronos.mlx.training.longrun import LongRun
+    shards = str(tmp_path / "shards")
+    _tiny_shards(shards)
+    folder = tmp_path / "run"
+    with mx.stream(mx.cpu):
+        spec = _spec(str(folder), shards)
+        trainer = LongRun(spec, log=lambda *_: None)
+        _train(trainer, 1)
+        path = Path(trainer.save_state())
+        recipe = (folder / "run_spec.json").read_bytes()
+        # Same shapes but a different interpretation of the tied weights.
+        other = _spec(str(folder), shards)
+        other.model_config["embedding_scale"] = 16
+        bad = LongRun(other, log=lambda *_: None)
+        with pytest.raises(ValueError, match="embedding_scale"):
+            bad.try_resume()
+        assert (folder / "run_spec.json").read_bytes() == recipe
+
+        fresh = LongRun(spec, log=lambda *_: None)
+        before = fresh.model.embed_tokens.weight
+        prior = fresh.optimizer
+        assert not mx.array_equal(before, trainer.model.embed_tokens.weight).item()
+        payload = pickle.loads(path.read_bytes())
+        moment = next(k for k in payload["optimizer"]["arrays"] if k.endswith(".v"))
+        source = payload["optimizer"]["arrays"][moment]
+        payload["optimizer"]["arrays"][moment] = source.astype(np.float16)
+        path.write_bytes(pickle.dumps(payload))
+        with pytest.raises(ValueError, match="dtype"):
+            fresh.try_resume()
+        assert mx.array_equal(fresh.model.embed_tokens.weight, before).item()
+        assert fresh.optimizer is prior and fresh.state["phase_step"] == 0
+        assert (folder / "run_spec.json").read_bytes() == recipe
+
+
 def test_compiled_and_recomputed_steps_match_eager_inside_longrun(tmp_path, monkeypatch):
     """Inside the real LongRun loop (accumulation, clipping, AdamW, dropout
     and the cache-miss simulation on), every micro step's gradients with

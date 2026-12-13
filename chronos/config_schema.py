@@ -19,10 +19,10 @@ LEGACY_ARCHITECTURE_VERSION = 2
 MODEL_FIELDS = (
     "architecture_version", "hidden_size", "num_hidden_layers", "vocab_size",
     "num_attention_heads", "num_key_value_heads", "head_dim", "intermediate_size",
-    "max_position_embeddings", "tie_word_embeddings", "dropout", "rms_norm_eps",
+    "max_position_embeddings", "tie_word_embeddings", "embedding_scale", "embedding_lr_scale", "dropout", "rms_norm_eps",
     "rope_theta", "flash_attn", "bos_token_id", "eos_token_id",
     "recurrent_enabled", "recurrent_groups", "recurrent_depth", "min_recurrent_depth",
-    "prelude_layers", "coda_layers", "adaptive_halting", "halting_threshold",
+    "prelude_layers", "coda_layers", "adaptive_halting", "recurrent_accumulation", "halting_threshold",
     "halting_epsilon", "max_inference_depth", "ponder_loss_coef",
     "recurrent_distill_coef", "recurrent_stability_coef",
     "recurrent_contraction_coef", "recurrent_contraction_budget",
@@ -36,10 +36,11 @@ MODEL_FIELDS = (
     "use_moe", "num_experts", "num_experts_per_tok", "num_shared_experts",
     "moe_intermediate_size", "norm_topk_prob", "router_aux_loss_coef",
     "lookahead_steps", "layer_aware_lookahead", "layer_aware_cache",
-    "lambda_balance", "lambda_temporal", "lambda_lookahead",
+    "lambda_balance", "lambda_temporal", "lambda_lookahead", "lambda_lookahead_current",
     "lambda_lookahead_topk", "lambda_lookahead_union", "lambda_router_locality",
     "lambda_cluster_locality", "lambda_iteration_cluster", "lookahead_teacher_scope", "cluster_locality_clusters", "cluster_locality_window", "cluster_locality_mode",
     "cluster_locality_objective", "cluster_locality_budget", "cluster_locality_mass", "cluster_input_detach",
+    "lambda_page_budget", "page_budget_experts", "page_budget_history",
     "lambda_router_anchor", "fallback_mask_prob", "offload_miss_policy_default",
     "use_hybrid_attention", "kv_latent_dim", "rope_dim", "rope_layout", "sliding_window_size",
     "kv_cache_dtype", "kv_quant_group_size", "mla_decode", "mla_cache_rope", "router_scope",
@@ -124,6 +125,14 @@ def normalize_model_dimensions(source: Mapping[str, Any]) -> dict:
     out["num_key_value_heads"] = int(out.get("num_key_value_heads") or heads)
     if out["head_dim"] < 1 or heads % out["num_key_value_heads"]:
         raise ValueError("attention heads must divide evenly by KV heads, with head_dim >= 1")
+    # Clamping a 32-channel default to head_dim - 1 leaves a scalar
+    # non-rotary RMSNorm, x/sqrt(x²+eps), with slope 1/sqrt(eps) at zero.
+    # On small v3 heads, allocate an even rotary half and a vector for
+    # content. Keep recorded dimensions and the legacy v2 default intact.
+    if out.get("rope_dim") is None:
+        d = out["head_dim"]
+        small = int(out.get("architecture_version") or 2) >= 3 and 4 <= d <= 33
+        out["rope_dim"] = 2 * (d // 4) if small else 32
     out["intermediate_size"] = int(out.get("intermediate_size") or math.ceil(h*math.pi/64)*64)
     out["moe_intermediate_size"] = int(out.get("moe_intermediate_size") or out["intermediate_size"])
     if out.get("use_moe", True) and not 1 <= int(out["num_experts_per_tok"]) <= int(out["num_experts"]):
@@ -218,6 +227,31 @@ class RecurrentCacheLayout:
         if slot < recurrent_end:
             return self.prelude + (slot - self.prelude) // self.depth
         return self.prelude + self.groups + (slot - recurrent_end)
+
+
+def expert_budget_pages(config, page_bytes: int):
+    """Return fast and unified-memory page caps. A page covers all physical layers."""
+    resident = getattr(config, "max_resident_experts", None)
+    budget_mb = getattr(config, "ram_budget_mb", None)
+    resident = None if resident in (None, "", 0) else max(1, int(resident))
+    ram = None
+    if budget_mb not in (None, "", 0):
+        ram = max(1, int(float(budget_mb) * 2 ** 20 // max(int(page_bytes), 1)))
+    return resident, ram
+
+
+def recurrent_dispatch_budget(config, depth: int) -> tuple[int, int, int]:
+    """Later groups, top-k per later pass, upper bound on additional unique experts."""
+    groups = int(config.recurrent_groups)
+    k = int(config.num_experts_per_tok)
+    later = min(groups, int(getattr(config, "recurrent_later_groups", 0) or groups))
+    later_k = min(k, int(getattr(config, "recurrent_later_topk", 0) or k))
+    if not config.recurrent_enabled or config.recurrent_depth <= 1 or depth <= 1:
+        return 0, 0, 0
+    extra = min(config.num_experts - k, later_k * (depth - 1))
+    if getattr(config, "router_scope", "per_iteration") == "shared":
+        extra = 0
+    return later, later_k, later * max(0, extra)
 
 
 def recurrent_cache_layout(config: Any, depth: int | None = None) -> RecurrentCacheLayout:

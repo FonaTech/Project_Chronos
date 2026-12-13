@@ -107,6 +107,13 @@ def _gather_mm(a: mx.array, b: mx.array, idx: mx.array) -> mx.array:
     return mx.gather_mm(a, b, rhs_indices=idx, sorted_indices=True)
 
 
+def sorted_swiglu(rows, sorted_experts, w_gate, w_up, w_down):
+    """Project sorted [slots, 1, H] rows, retaining one unweighted result per slot."""
+    gate = _gather_mm(rows, w_gate.swapaxes(-1, -2), sorted_experts)
+    up = _gather_mm(rows, w_up.swapaxes(-1, -2), sorted_experts)
+    return _gather_mm(nn.silu(gate) * up, w_down.swapaxes(-1, -2), sorted_experts).reshape(-1, rows.shape[-1])
+
+
 def grouped_swiglu(x: mx.array, topk_idx: mx.array, topk_weight: mx.array,
                    w_gate: mx.array, w_up: mx.array, w_down: mx.array,
                    fallback: tuple[mx.array, mx.array] | None = None) -> mx.array:
@@ -124,9 +131,7 @@ def grouped_swiglu(x: mx.array, topk_idx: mx.array, topk_weight: mx.array,
     sorted_experts = flat[order]
     # Explicit reshapes (not ``[:, None, :]`` / ``squeeze``): see module doc.
     rows = x[order // K].reshape(-1, 1, H)                 # [N·K, 1, H]
-    gate = _gather_mm(rows, w_gate.swapaxes(-1, -2), sorted_experts)
-    up = _gather_mm(rows, w_up.swapaxes(-1, -2), sorted_experts)
-    out = _gather_mm(nn.silu(gate) * up, w_down.swapaxes(-1, -2), sorted_experts).reshape(-1, H)
+    out = sorted_swiglu(rows, sorted_experts, w_gate, w_up, w_down)
     out = out[mx.stop_gradient(mx.argsort(order))].reshape(N, K, H)
     if fallback is not None:
         available, shared = fallback

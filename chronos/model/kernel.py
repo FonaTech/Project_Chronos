@@ -48,6 +48,16 @@ class ChronosBaseConfig(PretrainedConfig):
 
     model_type = "chronos_base"
 
+    @property
+    def rope_scaling(self):
+        # Chronos uses its own YaRN/NTK schema. Newer transformers versions
+        # mutate rope_scaling in place when standardizing rope_parameters.
+        return getattr(self, "_chronos_rope_scaling", None)
+
+    @rope_scaling.setter
+    def rope_scaling(self, value):
+        self._chronos_rope_scaling = None if value is None else dict(value)
+
     def __init__(self, hidden_size: int = 768, num_hidden_layers: int = 8, use_moe: bool = False, **kwargs):
         super().__init__(**kwargs)
         g = kwargs.get
@@ -296,12 +306,31 @@ def save_resume_state(path: str, *, model, optimizer=None, epoch: int = 0, step:
     """
     import torch.distributed as dist
     os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+    core = _unwrap(model)
+    paging = getattr(core, "_chronos_paged_training_controller", None)
+    masters = getattr(core, "_chronos_master_of", {})
+    master_state = {name: masters[id(p)].detach().cpu() for name, p in core.named_parameters()
+                    if id(p) in masters and masters[id(p)].numel()}
+    # An evicted expert has empty Parameters. Recover both its compute
+    # tensor and the unrounded master without promoting it into the hot set.
+    weights = (paging.checkpoint_state_dict(master_state=master_state)
+               if paging is not None and paging.enabled else core.state_dict())
     state = {
-        "model": {k: v.detach().cpu() for k, v in _unwrap(model).state_dict().items()},
+        "model": {k: v.detach().cpu() for k, v in weights.items()},
+        "masters": master_state,
+        "python_rng": random.getstate(),
+        "cpu_rng": torch.get_rng_state(),
         "optimizer": optimizer.state_dict() if optimizer is not None else None,
         "epoch": int(epoch), "step": int(step),
         "world_size": dist.get_world_size() if dist.is_available() and dist.is_initialized() else 1,
     }
+    if paging is not None and paging.enabled:
+        state["routing_state"] = paging.routing_state()
+    device = next(core.parameters(), torch.empty(0)).device
+    if device.type == "cuda":
+        state["cuda_rng"] = torch.cuda.get_rng_state(device)
+    if device.type == "mps" and hasattr(torch.mps, "get_rng_state"):
+        state["mps_rng"] = torch.mps.get_rng_state()
     for key, value in extra.items():
         if value is not None:
             state[key] = _unwrap(value).state_dict() if hasattr(value, "state_dict") else value
@@ -322,3 +351,41 @@ def load_resume_state(path: str):
     if saved != current:
         data["step"] = int(data.get("step", 0)) * saved // current
     return data
+
+
+@torch.no_grad()
+def restore_training_state(state, *, model, optimizer, scaler=None):
+    """Restore one completed Torch update. The data loader supplies the next batch."""
+    core = _unwrap(model)
+    paging = getattr(core, "_chronos_paged_training_controller", None)
+    if "routing_state" in state and (paging is None or not paging.enabled):
+        raise ValueError("restore a paged checkpoint with training_paging enabled")
+    masters = getattr(core, "_chronos_master_of", {})
+    expected = {name: masters[id(p)] for name, p in core.named_parameters() if id(p) in masters}
+    saved = state.get("masters", {})
+    if saved and expected.keys() != saved.keys():
+        raise ValueError("FP32 master layout differs from the checkpoint")
+    optimizer.zero_grad(set_to_none=True)
+    if paging is not None and paging.enabled:
+        paging.materialize_all()
+    core.load_state_dict(state["model"], strict=True)
+    for name, master in expected.items():
+        source = saved[name] if saved else state["model"][name]  # Legacy compute-only snapshots.
+        if source.shape != master.shape:
+            raise ValueError(f"invalid master shape for {name}")
+        master.copy_(source)
+    if state.get("optimizer") is not None:
+        optimizer.load_state_dict(state["optimizer"])
+    if scaler is not None and "scaler" in state:
+        scaler.load_state_dict(state["scaler"])
+    if "routing_state" in state:
+        paging.restore_routing_state(state["routing_state"])
+    if "python_rng" in state:
+        random.setstate(state["python_rng"])
+    if "cpu_rng" in state:
+        torch.set_rng_state(state["cpu_rng"])
+    device = next(core.parameters(), torch.empty(0)).device
+    if device.type == "cuda" and "cuda_rng" in state:
+        torch.cuda.set_rng_state(state["cuda_rng"], device)
+    if device.type == "mps" and "mps_rng" in state:
+        torch.mps.set_rng_state(state["mps_rng"])

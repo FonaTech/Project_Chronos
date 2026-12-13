@@ -65,7 +65,7 @@ def held_out(spec, config, model, phase, n_batches: int = 8) -> dict:
         nll, n = validation_nll(model, ids, labels, aligned=True)
         total += nll
         count += n
-        routes.add(_collect_router_probs(model), top_k, token_mask_for(labels))   # real tokens, every batch
+        routes.add(_collect_router_probs(model), top_k, token_mask_for(labels), model=model)
         if i == 0:
             extra = recurrent_metrics(getattr(model, "last_recurrent_state", None))
     if not count:

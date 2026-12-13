@@ -32,12 +32,9 @@ from chronos.data.flexible_dataset import (
 
 from chronos.model.config import ChronosConfig
 from chronos.model.model_chronos import ChronosForCausalLM
-from chronos.model.temporal_loss import lookahead_supervision_loss
-from chronos.trainer.optim_utils import get_lr
+from chronos.trainer.supervised import supervised_backward, supervised_forward
 from chronos.trainer.loss_mixin import (
     chronos_loss_term,
-    collect_router_probs,
-    router_kl_anchor,
     capture_reference_routing,
 )
 from chronos.model.checkpoint import save_state_dict_with_config
@@ -46,7 +43,6 @@ from chronos.trainer.device_utils import (
     configure_cpu_threads,
     dataloader_kwargs,
     grad_scaler,
-    optimizer_step_with_scaler,
     runtime_summary,
 )
 from chronos.trainer.paged_store import PagedTrainingController
@@ -98,8 +94,6 @@ class ChronosSFTTrainer:
         )
 
     def train_step(self, input_ids, labels, step, total_steps, *, modality_inputs=None, modality_mask=None):
-        if hasattr(self.model.model, "recurrent_controller"):
-            self.model.model.recurrent_controller.set_training_progress(step, total_steps)
         input_ids = input_ids.to(self.device)
         labels = labels.to(self.device)
         if modality_inputs:
@@ -107,11 +101,7 @@ class ChronosSFTTrainer:
         if modality_mask is not None:
             modality_mask = modality_mask.to(self.device)
 
-        lr = get_lr(step, total_steps, self.args.learning_rate)
-        for pg in self.optimizer.param_groups:
-            pg['lr'] = lr
-
-        with self.autocast_ctx:
+        with supervised_forward(self, step, total_steps), self.autocast_ctx:
             paged_masks = self.paged_training.masks_for_forward(self.device)
             result = self.model(
                 input_ids, labels=labels, loss_only=True,
@@ -122,67 +112,29 @@ class ChronosSFTTrainer:
             ce_loss = outputs.loss
             aux_loss = outputs.aux_loss
 
+            metrics = {}
             loss = chronos_loss_term(
                 self.model, ce_loss, lookahead_probs, self.config,
                 aux_loss=aux_loss, input_ids=input_ids, labels=labels,
+                router_ref=self._router_ref, metrics=metrics,
             )
 
-            # Router KL anchor
-            anchor_val = 0.0
-            lam = float(getattr(self.config, "lambda_router_anchor", 0.0))
-            if lam > 0.0 and self._router_ref is not None:
-                router_4d = collect_router_probs(self.model)
-                if router_4d is not None and router_4d.shape[1] > 1:
-                    cur = router_4d.mean(dim=2)
-                    # Shape-align: calibration batch shape may differ; crop
-                    # the shorter axis on both sides.
-                    ref = self._router_ref
-                    T = min(cur.shape[1], ref.shape[1])
-                    B = min(cur.shape[0], ref.shape[0])
-                    anchor = router_kl_anchor(
-                        cur[:B, :T, :], ref[:B, :T, :], lam,
-                    )
-                    loss = loss + anchor
-                    anchor_val = float(anchor.item())
-
-            # Standalone lookahead loss for logging
-            la_val = 0.0
-            router_4d = collect_router_probs(self.model)
-            if (router_4d is not None and router_4d.shape[1] > 1
-                    and lookahead_probs is not None
-                    and self.config.lookahead_steps > 0):
-                teacher = router_4d.mean(dim=2).detach()
-                la = lookahead_supervision_loss(
-                    lookahead_probs, teacher, self.config.lookahead_steps,
-                )
-                la_val = float(la.item())
-
-            loss = loss / self.args.accumulation_steps
-
-        self.scaler.scale(loss).backward()
-
-        if step % self.args.accumulation_steps == 0:
-            optimizer_step_with_scaler(
-                self.scaler,
-                self.optimizer,
-                self.model.parameters(),
-                self.args.grad_clip,
-            )
-            self.paged_training.observe()
-
+        supervised_backward(self, loss, labels, step, total_steps)
         return (
-            loss.item() * self.args.accumulation_steps,
+            loss.item(),
             ce_loss.item(),
             float(aux_loss.item()) if aux_loss is not None else 0.0,
-            la_val,
-            anchor_val,
+            float(metrics.get("lookahead", 0.0)),
+            float(metrics.get("anchor", 0.0)),
         )
 
     def train_epoch(self, epoch, loader, iters, start_step=0, wandb=None, max_steps=None):
         self.model.train()
         start_time = time.time()
         cap = int(max_steps) if max_steps is not None else None
-        total_steps = cap or (self.args.epochs * iters)
+        total_steps = self.args.epochs * iters
+        if cap is not None:
+            total_steps = min(total_steps, cap)
 
         for local_step, batch in enumerate(loader, start=1):
             if local_step > iters:
@@ -215,7 +167,13 @@ class ChronosSFTTrainer:
                         "sft_lookahead": la, "sft_anchor": anc, "lr": lr,
                     })
 
-            if (step % self.args.save_interval == 0 or local_step == iters) and is_main_process():
+            # Checkpoints contain completed updates. Defer an interval that
+            # falls inside an accumulation window to the next commit.
+            interval = int(self.args.save_interval or 0)
+            if (interval and step % interval == 0) or local_step == iters or step == total_steps:
+                self._save_pending = True
+            if getattr(self, "_save_pending", False) and not self._pending_micro and is_main_process():
+                self._save_pending = False
                 self._save(epoch, step)
 
     def _save(self, epoch, step):
@@ -225,7 +183,8 @@ class ChronosSFTTrainer:
             f'sft_{self.config.hidden_size}_moe.pth',
         )
         self.model.eval()
-        save_state_dict_with_config(self.model, ckp, self.config, stage="sft")
+        save_state_dict_with_config(self.model, ckp, self.config,
+                                    tokenizer_path=getattr(self.args, "tokenizer_path", None), stage="sft")
         self.model.train()
 
 

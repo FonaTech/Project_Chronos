@@ -152,3 +152,69 @@ class NextUsePlanner:
         if budget <= 0:
             return []
         return [eid for eid in self.upcoming() if eid not in resident][:budget]
+
+
+class ForecastPlanner(NextUsePlanner):
+    """Single-token page ranking from calibrated group probabilities and recent use.
+
+    The sum of group probabilities is the expected number of group requests
+    for a sample from each head. It is a priority, not a probability of a
+    cache hit. A resident page gets a bonus at admission only. This prevents
+    nearly equal scores from forcing an I/O on every token. The actual gate
+    always decides which expert runs, including after a prediction error.
+    """
+
+    def __init__(self, num_experts, *, decay=.7, admission_bonus=.25):
+        super().__init__(num_experts, decay=decay)
+        self.admission_bonus = float(admission_bonus)
+        self._forecast = None
+        self._groups = {}
+
+    def begin_forward(self, kind):
+        super().begin_forward(kind)
+        self._forecast = None
+        self._groups = {}
+
+    def forecast(self, probabilities, start_layer=0):
+        """Consume only predictions available before the next token runs."""
+        import math
+        if self._kind != "single" or not probabilities:
+            return
+        groups = {}
+        for i, row in enumerate(probabilities):
+            if len(row) != self.num_experts or not all(math.isfinite(x) and x >= 0 for x in row):
+                return
+            mass = sum(row)
+            if mass <= 0:
+                return
+            groups[start_layer + i] = tuple(float(x) / mass for x in row)
+        self._groups = groups
+        self._forecast = [sum(col) + .4 * (1 - self.decay) * hist
+                          for col, hist in zip(zip(*groups.values()), self.score)]
+
+    def access(self, layer, iteration, eid, pending=()):
+        super().access(layer, iteration, eid, pending)
+        # Remove most of a group's contribution once the actual gate of
+        # that group is known. Repeated iterations must not subtract it twice.
+        consumed = self._groups.pop(int(layer), None)
+        if consumed is not None:
+            self._forecast = [x - .85 * y for x, y in zip(self._forecast, consumed)]
+
+    def evict_key(self, eid):
+        if self._forecast is None:
+            return super().evict_key(eid)
+        return (-1 if eid in self._pending else 0, -self._forecast[eid], 0.)
+
+    def upcoming(self, limit=None):
+        if self._forecast is None:
+            return super().upcoming(limit)
+        ranked = sorted(range(self.num_experts), key=lambda i: -self._forecast[i])
+        return ranked if limit is None else ranked[:max(0, int(limit))]
+
+    def prefetch_plan(self, resident, capacity):
+        if self._forecast is None:
+            return super().prefetch_plan(resident, capacity)
+        live = set(resident)
+        ranked = sorted(range(self.num_experts), key=lambda i:
+                        -self._forecast[i] - self.admission_bonus * (i in live))
+        return [i for i in ranked[:max(0, int(capacity))] if i not in live]
